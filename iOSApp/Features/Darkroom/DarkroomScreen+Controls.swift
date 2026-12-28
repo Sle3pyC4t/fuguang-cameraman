@@ -470,7 +470,7 @@ extension DarkroomScreen {
         let prompt: String
     }
 
-    internal var contextAwareCapsules: [QuickCapsule] {
+    private var contextAwareCapsules: [QuickCapsule] {
         var capsules: [QuickCapsule] = []
         if let telemetry = input.telemetry {
             if telemetry.highlightClipPct >= 4.0 {
