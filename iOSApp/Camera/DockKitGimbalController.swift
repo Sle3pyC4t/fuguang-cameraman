@@ -266,11 +266,19 @@ public final class DockKitGimbalController: ObservableObject {
 
         do {
             lastOrientationCommandUptime = ProcessInfo.processInfo.systemUptime
+            #if os(iOS)
+            let _ = try await accessory.setOrientation(
+                dockVector,
+                duration: .milliseconds(durationMs),
+                relative: true
+            )
+            #else
             let _ = try accessory.setOrientation(
                 dockVector,
                 duration: .milliseconds(durationMs),
                 relative: true
             )
+            #endif
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription
