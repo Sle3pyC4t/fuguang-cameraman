@@ -36,6 +36,27 @@
 		AA1000280000000000000001 /* AgentStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000280000000000000001 /* AgentStudioView.swift */; };
 		AA1000290000000000000001 /* AgentShootSummarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000290000000000000001 /* AgentShootSummarySheet.swift */; };
 		AA1000170000000000000001 /* SwiftDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000170000000000000001 /* SwiftDataModels.swift */; };
+		AA1000300000000000000001 /* CameraEngine+Autopilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000300000000000000001 /* CameraEngine+Autopilot.swift */; };
+		AA1000310000000000000001 /* CameraEngine+Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000310000000000000001 /* CameraEngine+Capture.swift */; };
+		AA1000320000000000000001 /* CameraEngine+LivePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000320000000000000001 /* CameraEngine+LivePipeline.swift */; };
+		AA1000330000000000000001 /* CameraEngine+Optics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000330000000000000001 /* CameraEngine+Optics.swift */; };
+		AA1000340000000000000001 /* CameraEngine+SessionConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000340000000000000001 /* CameraEngine+SessionConfig.swift */; };
+		AA1000350000000000000001 /* CameraEngine+Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000350000000000000001 /* CameraEngine+Types.swift */; };
+		AA1000360000000000000001 /* LuminaAgentHardwareBridge+CaptureAndVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000360000000000000001 /* LuminaAgentHardwareBridge+CaptureAndVoice.swift */; };
+		AA1000370000000000000001 /* MetalPreviewRenderer+Render.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000370000000000000001 /* MetalPreviewRenderer+Render.swift */; };
+		AA1000380000000000000001 /* MetalPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000380000000000000001 /* MetalPreviewRenderer.swift */; };
+		AA1000390000000000000001 /* MotionGuidanceTracker+SensorFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000390000000000000001 /* MotionGuidanceTracker+SensorFusion.swift */; };
+		AA1000400000000000000001 /* AgentStudioView+Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000400000000000000001 /* AgentStudioView+Panels.swift */; };
+		AA1000410000000000000001 /* AgentStudioViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000410000000000000001 /* AgentStudioViewModel.swift */; };
+		AA1000420000000000000001 /* DarkroomScreen+Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000420000000000000001 /* DarkroomScreen+Canvas.swift */; };
+		AA1000430000000000000001 /* DarkroomScreen+Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000430000000000000001 /* DarkroomScreen+Controls.swift */; };
+		AA1000440000000000000001 /* DarkroomScreen+Pipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000440000000000000001 /* DarkroomScreen+Pipeline.swift */; };
+		AA1000450000000000000001 /* MotionGuidanceCenterLeafView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000450000000000000001 /* MotionGuidanceCenterLeafView.swift */; };
+		AA1000460000000000000001 /* ViewfinderScreen+BottomDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000460000000000000001 /* ViewfinderScreen+BottomDeck.swift */; };
+		AA1000470000000000000001 /* ViewfinderScreen+Canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000470000000000000001 /* ViewfinderScreen+Canvas.swift */; };
+		AA1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift */; };
+		AA1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */; };
+		AA1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */; };
 		AA2000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000010000000000000001 /* Assets.xcassets */; };
 		AA3000010000000000000001 /* LuminaCore in Frameworks */ = {isa = PBXBuildFile; productRef = FF1000010000000000000001 /* LuminaCore */; };
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
@@ -74,6 +95,27 @@
 		BB1000280000000000000001 /* AgentStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStudioView.swift; sourceTree = "<group>"; };
 		BB1000290000000000000001 /* AgentShootSummarySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentShootSummarySheet.swift; sourceTree = "<group>"; };
 		BB1000170000000000000001 /* SwiftDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataModels.swift; sourceTree = "<group>"; };
+		BB1000300000000000000001 /* CameraEngine+Autopilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Autopilot.swift"; sourceTree = "<group>"; };
+		BB1000310000000000000001 /* CameraEngine+Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Capture.swift"; sourceTree = "<group>"; };
+		BB1000320000000000000001 /* CameraEngine+LivePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+LivePipeline.swift"; sourceTree = "<group>"; };
+		BB1000330000000000000001 /* CameraEngine+Optics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Optics.swift"; sourceTree = "<group>"; };
+		BB1000340000000000000001 /* CameraEngine+SessionConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+SessionConfig.swift"; sourceTree = "<group>"; };
+		BB1000350000000000000001 /* CameraEngine+Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Types.swift"; sourceTree = "<group>"; };
+		BB1000360000000000000001 /* LuminaAgentHardwareBridge+CaptureAndVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LuminaAgentHardwareBridge+CaptureAndVoice.swift"; sourceTree = "<group>"; };
+		BB1000370000000000000001 /* MetalPreviewRenderer+Render.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MetalPreviewRenderer+Render.swift"; sourceTree = "<group>"; };
+		BB1000380000000000000001 /* MetalPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalPreviewRenderer.swift; sourceTree = "<group>"; };
+		BB1000390000000000000001 /* MotionGuidanceTracker+SensorFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MotionGuidanceTracker+SensorFusion.swift"; sourceTree = "<group>"; };
+		BB1000400000000000000001 /* AgentStudioView+Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioView+Panels.swift"; sourceTree = "<group>"; };
+		BB1000410000000000000001 /* AgentStudioViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStudioViewModel.swift; sourceTree = "<group>"; };
+		BB1000420000000000000001 /* DarkroomScreen+Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DarkroomScreen+Canvas.swift"; sourceTree = "<group>"; };
+		BB1000430000000000000001 /* DarkroomScreen+Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DarkroomScreen+Controls.swift"; sourceTree = "<group>"; };
+		BB1000440000000000000001 /* DarkroomScreen+Pipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DarkroomScreen+Pipeline.swift"; sourceTree = "<group>"; };
+		BB1000450000000000000001 /* MotionGuidanceCenterLeafView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionGuidanceCenterLeafView.swift; sourceTree = "<group>"; };
+		BB1000460000000000000001 /* ViewfinderScreen+BottomDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+BottomDeck.swift"; sourceTree = "<group>"; };
+		BB1000470000000000000001 /* ViewfinderScreen+Canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+Canvas.swift"; sourceTree = "<group>"; };
+		BB1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+CaptureAndPresets.swift"; sourceTree = "<group>"; };
+		BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+DirectorFlow.swift"; sourceTree = "<group>"; };
+		BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+TopAndModeChrome.swift"; sourceTree = "<group>"; };
 		BB2000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
@@ -133,12 +175,22 @@
 			isa = PBXGroup;
 			children = (
 				BB1000030000000000000001 /* CameraControlManager.swift */,
+				BB1000300000000000000001 /* CameraEngine+Autopilot.swift */,
+				BB1000310000000000000001 /* CameraEngine+Capture.swift */,
+				BB1000320000000000000001 /* CameraEngine+LivePipeline.swift */,
+				BB1000330000000000000001 /* CameraEngine+Optics.swift */,
+				BB1000340000000000000001 /* CameraEngine+SessionConfig.swift */,
+				BB1000350000000000000001 /* CameraEngine+Types.swift */,
 				BB1000040000000000000001 /* CameraEngine.swift */,
 				BB1000250000000000000001 /* DockKitGimbalController.swift */,
+				BB1000360000000000000001 /* LuminaAgentHardwareBridge+CaptureAndVoice.swift */,
 				BB1000270000000000000001 /* LuminaAgentHardwareBridge.swift */,
 				BB1000210000000000000001 /* LuminaHapticsEngine.swift */,
 				BB1000220000000000000001 /* LuminaSoundEngine.swift */,
+				BB1000370000000000000001 /* MetalPreviewRenderer+Render.swift */,
+				BB1000380000000000000001 /* MetalPreviewRenderer.swift */,
 				BB1000050000000000000001 /* MetalPreviewView.swift */,
+				BB1000390000000000000001 /* MotionGuidanceTracker+SensorFusion.swift */,
 				BB1000180000000000000001 /* MotionGuidanceTracker.swift */,
 				BB1000060000000000000001 /* VariableApertureBridge.swift */,
 			);
@@ -169,7 +221,9 @@
 			isa = PBXGroup;
 			children = (
 				BB1000290000000000000001 /* AgentShootSummarySheet.swift */,
+				BB1000400000000000000001 /* AgentStudioView+Panels.swift */,
 				BB1000280000000000000001 /* AgentStudioView.swift */,
+				BB1000410000000000000001 /* AgentStudioViewModel.swift */,
 			);
 			path = Agent;
 			sourceTree = "<group>";
@@ -178,6 +232,9 @@
 			isa = PBXGroup;
 			children = (
 				BB1000080000000000000001 /* BurstPickerView.swift */,
+				BB1000420000000000000001 /* DarkroomScreen+Canvas.swift */,
+				BB1000430000000000000001 /* DarkroomScreen+Controls.swift */,
+				BB1000440000000000000001 /* DarkroomScreen+Pipeline.swift */,
 				BB1000090000000000000001 /* DarkroomScreen.swift */,
 				BB1000100000000000000001 /* ManualSlidersSheet.swift */,
 				BB1000230000000000000001 /* MasterContactSheetView.swift */,
@@ -206,7 +263,13 @@
 			isa = PBXGroup;
 			children = (
 				BB1000130000000000000001 /* DirectorHUDOverlay.swift */,
+				BB1000450000000000000001 /* MotionGuidanceCenterLeafView.swift */,
 				BB1000200000000000000001 /* SubjectSelectionOverlay.swift */,
+				BB1000460000000000000001 /* ViewfinderScreen+BottomDeck.swift */,
+				BB1000470000000000000001 /* ViewfinderScreen+Canvas.swift */,
+				BB1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift */,
+				BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */,
+				BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */,
 				BB1000140000000000000001 /* ViewfinderScreen.swift */,
 				BB1000150000000000000001 /* VoiceCommandBar.swift */,
 			);
@@ -361,6 +424,27 @@
 				AA1000260000000000000001 /* LuminaVoiceDirector.swift in Sources */,
 				AA1000280000000000000001 /* AgentStudioView.swift in Sources */,
 				AA1000290000000000000001 /* AgentShootSummarySheet.swift in Sources */,
+				AA1000300000000000000001 /* CameraEngine+Autopilot.swift in Sources */,
+				AA1000310000000000000001 /* CameraEngine+Capture.swift in Sources */,
+				AA1000320000000000000001 /* CameraEngine+LivePipeline.swift in Sources */,
+				AA1000330000000000000001 /* CameraEngine+Optics.swift in Sources */,
+				AA1000340000000000000001 /* CameraEngine+SessionConfig.swift in Sources */,
+				AA1000350000000000000001 /* CameraEngine+Types.swift in Sources */,
+				AA1000360000000000000001 /* LuminaAgentHardwareBridge+CaptureAndVoice.swift in Sources */,
+				AA1000370000000000000001 /* MetalPreviewRenderer+Render.swift in Sources */,
+				AA1000380000000000000001 /* MetalPreviewRenderer.swift in Sources */,
+				AA1000390000000000000001 /* MotionGuidanceTracker+SensorFusion.swift in Sources */,
+				AA1000400000000000000001 /* AgentStudioView+Panels.swift in Sources */,
+				AA1000410000000000000001 /* AgentStudioViewModel.swift in Sources */,
+				AA1000420000000000000001 /* DarkroomScreen+Canvas.swift in Sources */,
+				AA1000430000000000000001 /* DarkroomScreen+Controls.swift in Sources */,
+				AA1000440000000000000001 /* DarkroomScreen+Pipeline.swift in Sources */,
+				AA1000450000000000000001 /* MotionGuidanceCenterLeafView.swift in Sources */,
+				AA1000460000000000000001 /* ViewfinderScreen+BottomDeck.swift in Sources */,
+				AA1000470000000000000001 /* ViewfinderScreen+Canvas.swift in Sources */,
+				AA1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift in Sources */,
+				AA1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift in Sources */,
+				AA1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift in Sources */,
 				AA1000170000000000000001 /* SwiftDataModels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

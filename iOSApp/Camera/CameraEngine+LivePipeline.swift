@@ -1,0 +1,393 @@
+@preconcurrency import AVFoundation
+import Combine
+import CoreGraphics
+@preconcurrency import CoreImage
+import CoreImage.CIFilterBuiltins
+@preconcurrency import CoreMedia
+@preconcurrency import CoreVideo
+import Foundation
+import ImageIO
+import LuminaCore
+#if canImport(UIKit)
+@preconcurrency import UIKit
+#endif
+
+
+extension CameraEngine {
+
+    // MARK: - Format, Recipe, Filter Intensity & Preset Controls
+
+    /// Returns the effective recipe currently rendered in preview (`activeRecipe` scaled by `filterIntensity`).
+    public func activeEffectiveRecipe() -> ColorRecipe {
+        activeRecipe.interpolated(strength: filterIntensity)
+    }
+
+    /// Selects capture photo encoding format (`.heif`, `.raw`, `.proRAW`), validating hardware support.
+    public func setCaptureFormat(_ format: CapturePhotoFormat) {
+        let resolved: CapturePhotoFormat
+        if format == .proRAW && !capabilities.supportsProRAW {
+            resolved = .heif
+        } else {
+            resolved = format
+        }
+        captureFormat = resolved
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.cachedCaptureFormat = resolved
+            self.refreshEffectiveCaptureFormatOnSessionQueue()
+        }
+    }
+
+    /// Updates pinned presets exposed in both viewfinder strip and hardware Camera Control picker.
+    public func setPinnedPresets(_ presets: [UserPresetDTO], selectedPresetID: UUID? = nil) {
+        let effectivePresets = presets.isEmpty ? UserPresetDTO.builtInPresets : presets
+        if let selectedPresetID = selectedPresetID {
+            activePresetID = selectedPresetID
+        }
+        let targetSelectedID = selectedPresetID ?? activePresetID
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.cachedPinnedPresets = effectivePresets
+            self.cachedSelectedPresetID = targetSelectedID
+            // P0-1 fix: only mutate AVCaptureSession.controls once session & controls delegate are configured.
+            guard self.isSessionConfigured else { return }
+            self.cameraControlManager.updatePinnedPresets(
+                effectivePresets,
+                selectedPresetID: targetSelectedID,
+                on: self.session
+            )
+        }
+    }
+
+    /// Applies a live `ColorRecipe` at optional `intensity` (`0...1`, default `1.0`) to 60fps Metal preview
+    /// and subsequent captures.
+    public func setLiveRecipe(
+        _ recipe: ColorRecipe,
+        presetID: UUID? = nil,
+        intensity: Double = 1.0
+    ) {
+        let sanitized = recipe.clamped()
+        let clampedIntensity = intensity.isFinite ? min(max(intensity, 0.0), 1.0) : 1.0
+        let effective = sanitized.interpolated(strength: clampedIntensity)
+
+        activeRecipe = sanitized
+        filterIntensity = clampedIntensity
+        activePresetID = presetID
+        previewRenderer.updateRecipe(effective)
+        updateLiveMaskDemand()
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.cachedRecipe = effective
+            self.cachedSelectedPresetID = presetID
+            guard self.isSessionConfigured else { return }
+            if let presetID = presetID {
+                self.cameraControlManager.syncSelectedPreset(id: presetID)
+            }
+        }
+    }
+
+    /// Smoothly morphs the 60fps Metal preview into `recipe` over `duration` seconds (`0.45s` optical develop)
+    /// entirely off `@MainActor`, while updating `activeRecipe` and capture `cachedRecipe` for WYSIWYG output.
+    public func animateLivePreviewRecipe(
+        to recipe: ColorRecipe,
+        presetID: UUID? = nil,
+        intensity: Double = 1.0,
+        duration: TimeInterval = 0.45
+    ) {
+        let sanitized = recipe.clamped()
+        let clampedIntensity = intensity.isFinite ? min(max(intensity, 0.0), 1.0) : 1.0
+        let effective = sanitized.interpolated(strength: clampedIntensity)
+
+        activeRecipe = sanitized
+        filterIntensity = clampedIntensity
+        activePresetID = presetID
+        previewRenderer.animateRecipe(to: effective, duration: duration)
+        updateLiveMaskDemand()
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.cachedRecipe = effective
+            self.cachedSelectedPresetID = presetID
+            guard self.isSessionConfigured else { return }
+            if let presetID = presetID {
+                self.cameraControlManager.syncSelectedPreset(id: presetID)
+            }
+        }
+    }
+
+    /// Smoothly scales the active filter look between `0.0` (Original) and `1.0` (Full Recipe) at 60fps.
+    public func setFilterIntensity(_ intensity: Double) {
+        let clamped = intensity.isFinite ? min(max(intensity, 0.0), 1.0) : 1.0
+        filterIntensity = clamped
+        let effective = activeRecipe.interpolated(strength: clamped)
+        previewRenderer.updateRecipe(effective)
+        updateLiveMaskDemand()
+
+        sessionQueue.async { [weak self] in
+            self?.cachedRecipe = effective
+        }
+    }
+
+    /// Applies a `UserPresetDTO` to live preview and synchronizes Camera Control picker selection safely.
+    public func applyPreset(_ preset: UserPresetDTO) {
+        setLiveRecipe(preset.recipe, presetID: preset.id, intensity: 1.0)
+    }
+
+
+    // MARK: - Live Preview Frame Snapshot for DeepSeek AI Director & Preset Thumbnails
+
+    /// Captures the latest live viewfinder frame downscaled to `maxEdge` (default `640px`), mirrored for
+    /// front camera and rotated upright for physical gravity orientation (fast GPU downscale before readback).
+    public func captureCurrentPreviewCGImage(maxEdge: CGFloat = 640) -> CGImage? {
+        guard let pixelBuffer = latestFrameStore.snapshot() else { return nil }
+        let isFront = (cameraPosition == .front)
+        let physicalOrient = physicalOrientation
+        let engine = gradingEngine
+        return Self.renderOrientedPreviewCGImage(
+            from: pixelBuffer,
+            maxEdge: maxEdge,
+            isFrontCamera: isFront,
+            physicalOrientation: physicalOrient,
+            gradingEngine: engine
+        )
+    }
+
+    /// GPU-downscales the latest portrait `CVPixelBuffer` to `preset.maxEdge` (default `512px`),
+    /// mirrors front-camera frames, rotates upright via `GradingEngine.orientPortraitFrameForAI`,
+    /// optionally overlays the V2.4 golden subject-selection box (`annotatedSelection`) on the AI copy only,
+    /// and encodes JPEG entirely OFF `@MainActor` (`62.5ms -> 0ms` main-thread cost — #137 Section 2 #2).
+    public func captureCurrentPreviewForAI(
+        preset: ImageEncodingPreset = .viewfinder,
+        annotatedSelection: UserSubjectSelection? = nil
+    ) async throws -> EncodedImageResult {
+        guard let pixelBuffer = latestFrameStore.snapshot() else {
+            throw CameraEngineError.previewFrameUnavailable
+        }
+        let isFront = (cameraPosition == .front)
+        let physicalOrient = physicalOrientation
+        let engine = gradingEngine
+        let selectionSnapshot = annotatedSelection?.clamped()
+        let bufferBox = SendablePixelBufferBox(pixelBuffer: pixelBuffer)
+
+        return try await Task.detached(priority: .userInitiated) {
+            try autoreleasepool {
+                guard let cgImage = Self.renderOrientedPreviewCGImage(
+                    from: bufferBox.pixelBuffer,
+                    maxEdge: CGFloat(preset.maxEdge),
+                    isFrontCamera: isFront,
+                    physicalOrientation: physicalOrient,
+                    gradingEngine: engine,
+                    annotatedSelection: selectionSnapshot
+                ) else {
+                    throw CameraEngineError.previewFrameUnavailable
+                }
+                return try ImageEncoder.encode(cgImage: cgImage, preset: preset)
+            }
+        }.value
+    }
+
+    internal nonisolated static func renderOrientedPreviewCGImage(
+        from pixelBuffer: CVPixelBuffer,
+        maxEdge: CGFloat,
+        isFrontCamera: Bool,
+        physicalOrientation: CameraInterfaceOrientation,
+        gradingEngine: GradingEngine,
+        annotatedSelection: UserSubjectSelection? = nil
+    ) -> CGImage? {
+        autoreleasepool {
+            var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+            guard !ciImage.extent.isEmpty, !ciImage.extent.isInfinite else { return nil }
+            if ciImage.extent.origin != .zero {
+                ciImage = ciImage.transformed(
+                    by: CGAffineTransform(translationX: -ciImage.extent.origin.x, y: -ciImage.extent.origin.y)
+                )
+            }
+
+            // 1. GPU-downscale BEFORE createCGImage readback (eliminates 62.5ms 12MP readback stall!).
+            let longestEdge = max(ciImage.extent.width, ciImage.extent.height)
+            if maxEdge > 1.0 && longestEdge > maxEdge {
+                let scale = maxEdge / longestEdge
+                ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            }
+
+            // 2. Mirror horizontally in portrait screen space for front selfie camera BEFORE upright rotation
+            //    so both rear & front frames share identical screen-edge orientation for orientPortraitFrameForAI.
+            if isFrontCamera && !ciImage.extent.isEmpty {
+                let width = ciImage.extent.width
+                ciImage = ciImage.transformed(
+                    by: CGAffineTransform(scaleX: -1.0, y: 1.0)
+                        .concatenating(CGAffineTransform(translationX: width, y: 0.0))
+                )
+            }
+
+            // 3. Rotate upright for DeepSeek Vision using physical gravity orientation (Portrait-Lock-immune!).
+            ciImage = GradingEngine.orientPortraitFrameForAI(
+                ciImage,
+                physicalOrientation: physicalOrientation
+            )
+
+            // 4. Optional V2.4 visual subject prompt: paint crisp amber-gold target box on the <=512px AI copy
+            //    (live 60fps preview & saved photos remain 100% untouched!).
+            if let selection = annotatedSelection {
+                ciImage = GradingEngine.annotateSubjectSelection(
+                    on: ciImage,
+                    selection: selection
+                )
+            }
+
+            return try? gradingEngine.createCGImage(from: ciImage)
+        }
+    }
+
+
+
+    internal func updateLiveMaskDemand() {
+        let local = activeEffectiveRecipe().local
+        let needsMasks = thermalDegradationLevel == .none && (
+            virtualApertureBlurRadius > 0.1
+            || local.backgroundBlurRadius > 0.1
+            || abs(local.subjectExposure) > 0.01
+            || abs(local.subjectWarmth) > 5.0
+            || abs(local.backgroundExposure) > 0.01
+        )
+
+        analysisLock.lock()
+        shouldRunLiveMasks = needsMasks
+        analysisLock.unlock()
+
+        if !needsMasks {
+            previewRenderer.updateMasks(nil)
+        }
+    }
+
+}
+
+// MARK: - AVCaptureVideoDataOutputSampleBufferDelegate (60fps Preview + 5fps Analysis)
+
+extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
+
+    public nonisolated func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        // 1. Zero-copy 60fps handoff to MetalPreviewRenderer and latest frame buffer.
+        latestFrameStore.store(pixelBuffer)
+        previewRenderer.enqueueFrame(pixelBuffer)
+
+        // 2. Throttled 5fps (2fps in V4.0 Studio mode or under moderate thermal load, disabled under severe/background/suspended) Histogram + Vision masks (#112 P0-B).
+        let now = ProcessInfo.processInfo.systemUptime
+        analysisLock.lock()
+        let tier = currentThermalTier
+        let studioMode = isStudioThermalProfileActive
+        let minInterval: TimeInterval = (tier == .none && !studioMode) ? 0.20 : 0.50
+        let runMasks = shouldRunLiveMasks && (tier == .none) && !studioMode
+        let shouldDispatch = isAppActiveForAnalysis
+            && !isAnalysisSuspendedFlag
+            && (tier < .severe)
+            && !isAnalysisInFlight
+            && ((now - lastAnalysisTimestamp) >= minInterval)
+
+        if shouldDispatch {
+            isAnalysisInFlight = true
+            lastAnalysisTimestamp = now
+        }
+        analysisLock.unlock()
+
+        guard shouldDispatch else { return }
+
+        let bufferBox = SendablePixelBufferBox(pixelBuffer: pixelBuffer)
+        analysisQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer {
+                self.analysisLock.lock()
+                self.isAnalysisInFlight = false
+                self.analysisLock.unlock()
+            }
+
+            // Re-verify active foreground state immediately before GPU work to guarantee zero background Metal crashes (#112 P0-B).
+            self.analysisLock.lock()
+            let canRunGPUWork = self.isAppActiveForAnalysis && !self.isAnalysisSuspendedFlag && self.currentThermalTier < .severe
+            self.analysisLock.unlock()
+            guard canRunGPUWork else { return }
+
+            let stats = autoreleasepool {
+                self.histogramAnalyzer.analyze(pixelBuffer: bufferBox.pixelBuffer)
+            }
+
+            self.telemetryLock.lock()
+            self.latestHistogram = stats
+            let updatedTelemetry = CameraTelemetry(
+                iso: self.latestTelemetry.iso,
+                shutterSeconds: self.latestTelemetry.shutterSeconds,
+                aperture: self.latestTelemetry.aperture,
+                evBias: self.latestTelemetry.evBias,
+                exposureTargetOffset: self.latestTelemetry.exposureTargetOffset,
+                zoomFactor: self.latestTelemetry.zoomFactor,
+                equivalentFocalLengthMM: self.latestTelemetry.equivalentFocalLengthMM,
+                kelvin: self.latestTelemetry.kelvin,
+                tint: self.latestTelemetry.tint,
+                focusLensPosition: self.latestTelemetry.focusLensPosition,
+                highlightClipPct: stats.highlightClipPct,
+                shadowClipPct: stats.shadowClipPct,
+                meanLuma: stats.meanLuma
+            )
+            self.latestTelemetry = updatedTelemetry
+            let manualLocked = self.lockedIsManualExposure
+            let baselineLuma = self.lockedBaselineMeanLuma
+            self.telemetryLock.unlock()
+
+            if runMasks {
+                self.analysisLock.lock()
+                let stillActiveForMasks = self.isAppActiveForAnalysis && !self.isAnalysisSuspendedFlag && self.currentThermalTier == .none
+                self.analysisLock.unlock()
+                if stillActiveForMasks {
+                    let masks = autoreleasepool {
+                        let ciImage = CIImage(cvPixelBuffer: bufferBox.pixelBuffer)
+                        return self.visionMaskEngine.extractMasks(
+                            from: ciImage,
+                            mode: .automatic,
+                            featherRadius: 3.0
+                        )
+                    }
+                    self.previewRenderer.updateMasks(masks.isEmpty ? nil : masks)
+                }
+            }
+
+            let ambientShifted = self.computeAmbientLightShift(
+                manualLocked: manualLocked,
+                baselineLuma: baselineLuma,
+                currentLuma: stats.meanLuma,
+                exposureOffset: updatedTelemetry.exposureTargetOffset
+            )
+
+            let publishNow = ProcessInfo.processInfo.systemUptime
+            self.telemetryLock.lock()
+            let shouldPublishTelemetry = (publishNow - self.lastTelemetryPublishTime) >= Self.telemetryPublishIntervalSeconds
+            if shouldPublishTelemetry {
+                self.lastTelemetryPublishTime = publishNow
+            }
+            self.telemetryLock.unlock()
+
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.histogramStats = stats
+                if shouldPublishTelemetry && self.telemetry != updatedTelemetry {
+                    self.telemetry = updatedTelemetry
+                }
+                if ambientShifted && self.isSilentAutoRecoveryEnabled {
+                    if self.isAmbientLightChangedWarning {
+                        self.isAmbientLightChangedWarning = false
+                    }
+                    self.triggerSilentAmbientRecoveryIfNeeded()
+                } else if self.isAmbientLightChangedWarning != ambientShifted {
+                    self.isAmbientLightChangedWarning = ambientShifted
+                }
+            }
+        }
+    }
+}

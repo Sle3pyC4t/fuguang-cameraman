@@ -49,6 +49,18 @@ jobs:
       - name: Run LuminaCore Xcode XCTest Suite
         run: swift test
 
+      - name: Generate Xcode Project via XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          xcodegen generate --spec project.yml
+          plutil -lint LuminaCamera.xcodeproj/project.pbxproj
+          plutil -lint iOSApp/Resources/Info.plist
+          grep -q "NSBluetoothAlwaysUsageDescription" iOSApp/Resources/Info.plist
+
       - name: Build LuminaCamera (Unsigned Release iOS)
         run: |
           xcodebuild \
