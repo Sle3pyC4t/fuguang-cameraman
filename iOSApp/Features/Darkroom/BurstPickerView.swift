@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
@@ -134,7 +134,7 @@ public struct BurstPickerView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("未获得系统相册写入权限，连拍照片已保留，请在「设置 → Lumina → 照片」中允许添加后重试保存。")
+                Text("未获得系统相册写入权限，连拍照片已保留，请在「设置 → 扶光 → 照片」中允许添加后重试保存。")
             }
             .task {
                 await decodeAllThumbnails()

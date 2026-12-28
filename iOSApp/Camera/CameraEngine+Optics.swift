@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif
@@ -168,7 +168,7 @@ extension CameraEngine {
     public func setDisplayZoomFactor(_ displayZoom: Double, animated: Bool = true) {
         guard displayZoom.isFinite, displayZoom > 0 else { return }
         if animated {
-            LuminaHapticsEngine.shared.playZoomGearTick()
+            FuguangHapticsEngine.shared.playZoomGearTick()
         }
         sessionQueue.async { [weak self] in
             guard let self = self, let device = self.activeDevice else { return }
@@ -178,7 +178,7 @@ extension CameraEngine {
 
     /// Smoothly pushes into a Director's Hidden Frame (`寻景魔镜`): ramps optical zoom at a cinematic
     /// `4.5` rate, optionally switches live capture aspect ratio, focuses/exposes at `portraitFocusPoint`,
-    /// and plays tactile Leica focus-ring cadence ticks (`LuminaHapticsEngine.playZoomRampCadence`).
+    /// and plays tactile Leica focus-ring cadence ticks (`FuguangHapticsEngine.playZoomRampCadence`).
     public func applyHiddenFrame(
         zoomFactor: Double,
         aspectRatio: CaptureAspectRatio? = nil,
@@ -193,7 +193,7 @@ extension CameraEngine {
         let focusCGPoint = CGPoint(x: clampedX, y: clampedY)
         isAEAFUserLocked = false
 
-        LuminaHapticsEngine.shared.playZoomRampCadence(steps: 4)
+        FuguangHapticsEngine.shared.playZoomRampCadence(steps: 4)
 
         sessionQueue.async { [weak self] in
             guard let self = self, let device = self.activeDevice else { return }

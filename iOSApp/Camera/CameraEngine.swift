@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif
@@ -119,15 +119,15 @@ public final class CameraEngine: NSObject, ObservableObject {
     // MARK: - Private Serial Queues & AVFoundation State
 
     internal let sessionQueue = DispatchQueue(
-        label: "com.lumina.camera.session.queue",
+        label: "com.fuguang.cameraman.session.queue",
         qos: .userInteractive
     )
     internal let videoQueue = DispatchQueue(
-        label: "com.lumina.camera.video.queue",
+        label: "com.fuguang.cameraman.video.queue",
         qos: .userInteractive
     )
     internal let analysisQueue = DispatchQueue(
-        label: "com.lumina.camera.analysis.queue",
+        label: "com.fuguang.cameraman.analysis.queue",
         qos: .utility
     )
 

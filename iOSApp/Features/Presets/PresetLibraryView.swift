@@ -1,5 +1,5 @@
 @preconcurrency import CoreImage
-import LuminaCore
+import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 

@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 /// Clean, idiot-proof voice overlay bound to `SpeechCommandRecognizer`.

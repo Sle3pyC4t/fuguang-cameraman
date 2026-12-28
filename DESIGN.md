@@ -1,4 +1,4 @@
-# Lumina AI Camera — Production Architecture Design
+# 扶光（Fuguang）— AI 私人摄影师 Production Architecture Design
 
 > **Target Devices**: iPhone 16 & iPhone 18 Pro (single codebase dynamically adapting to each device's live hardware capabilities)  
 > **AI Engine**: DeepSeek V4.1 Flash (`deepseek-flash`, direct on-device client with zero custom backend)  
@@ -8,7 +8,7 @@
 
 ## 1. System Architecture
 
-Lumina uses a **pure iOS client + zero-backend** architecture, combining Apple Silicon (`Metal` GPU / `Vision` ANE / `AVFoundation`) with DeepSeek V4.1 Flash (native vision + sub-second structured JSON output) to achieve **closed-loop pre-capture physical lighting control** and **non-destructive post-capture film grading**.
+Fuguang (扶光) uses a **pure iOS client + zero-backend** architecture, combining Apple Silicon (`Metal` GPU / `Vision` ANE / `AVFoundation` / `DockKit`) with DeepSeek V4.1 Flash (native vision + sub-second structured JSON & multi-turn tool-calling) to achieve **autonomous embodied directing**, **closed-loop pre-capture physical lighting control**, and **non-destructive post-capture film grading**.
 
 ```mermaid
 flowchart TD

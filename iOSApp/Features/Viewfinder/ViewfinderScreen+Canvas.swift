@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 @preconcurrency import AVKit
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -431,7 +431,7 @@ extension ViewfinderScreen {
                 .foregroundStyle(Color("AccentColor"))
             Text("需要相机权限")
                 .font(.headline)
-            Text("请在系统「设置 → Lumina」中打开相机开关，即可开始拍照。")
+            Text("请在系统「设置 → 扶光」中打开相机开关，即可开始拍照。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

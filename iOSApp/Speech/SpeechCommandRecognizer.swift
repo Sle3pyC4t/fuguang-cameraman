@@ -84,10 +84,10 @@ public final class SpeechCommandRecognizer: ObservableObject {
     @Published public private(set) var authorizationStatus: SpeechAuthorizationStatus = .notDetermined
     @Published public private(set) var errorMessage: String?
 
-    /// When `true` (set by `LuminaVoiceDirector` during V4.0 Agent Studio sessions), the recognizer assumes an
+    /// When `true` (set by `FuguangVoiceDirector` during V4.0 Agent Studio sessions), the recognizer assumes an
     /// externally owned `.playAndRecord` loudspeaker session is already active: it skips its own category/mode
     /// reconfiguration, never deactivates the shared `AVAudioSession` on teardown (so studio TTS stays on the
-    /// loudspeaker), and leaves `LuminaSoundEngine` speech suppression to the session owner.
+    /// loudspeaker), and leaves `FuguangSoundEngine` speech suppression to the session owner.
     public var isStudioAudioSessionManaged: Bool = false
 
     // MARK: - Private Audio & Speech Engines
@@ -231,11 +231,11 @@ public final class SpeechCommandRecognizer: ObservableObject {
 
         // Suppress mechanical camera micro-sounds before taking `.playAndRecord` so clicks never bleed into the mic.
         if !isStudioAudioSessionManaged {
-            LuminaSoundEngine.shared.setSuppressedForSpeech(true)
+            FuguangSoundEngine.shared.setSuppressedForSpeech(true)
         }
 
         // Configure audio session cooperatively so AVCaptureSession video streaming stays uninterrupted.
-        // In V4.0 Agent Studio mode the loudspeaker `.playAndRecord` session is owned by `LuminaVoiceDirector`.
+        // In V4.0 Agent Studio mode the loudspeaker `.playAndRecord` session is owned by `FuguangVoiceDirector`.
         let audioSession = AVAudioSession.sharedInstance()
         if !isStudioAudioSessionManaged {
             do {
@@ -246,7 +246,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
                 )
                 try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
             } catch {
-                LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+                FuguangSoundEngine.shared.setSuppressedForSpeech(false)
                 let wrapped = SpeechRecognizerError.audioEngineStartFailed(error.localizedDescription)
                 errorMessage = wrapped.localizedDescription
                 throw wrapped
@@ -280,7 +280,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
         guard activeFormat.sampleRate > 0, activeFormat.channelCount > 0 else {
             if !isStudioAudioSessionManaged {
                 try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+                FuguangSoundEngine.shared.setSuppressedForSpeech(false)
             }
             let err = SpeechRecognizerError.invalidAudioInputFormat
             errorMessage = err.localizedDescription
@@ -469,7 +469,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
             }
             Task { @MainActor [weak self] in
                 guard let self = self, self.isListening else { return }
-                // V4.0 P0 fix: In Agent Studio mode LuminaVoiceDirector owns AVAudioSession.
+                // V4.0 P0 fix: In Agent Studio mode FuguangVoiceDirector owns AVAudioSession.
                 // Ignoring `.categoryChange` / `.newDeviceAvailable` prevents STT from self-destructing
                 // when HFP/A2DP activates or the camera shutter fires.
                 if self.isStudioAudioSessionManaged && reason != .oldDeviceUnavailable {
@@ -517,7 +517,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
                 false,
                 options: .notifyOthersOnDeactivation
             )
-            LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+            FuguangSoundEngine.shared.setSuppressedForSpeech(false)
         }
     }
 

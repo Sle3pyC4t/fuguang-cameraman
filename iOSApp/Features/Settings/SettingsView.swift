@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 /// Clean 2-tier Settings screen ("Look Pro, Operate Like a Fool"):
@@ -19,7 +19,7 @@ public struct SettingsView: View {
     @State private var revealAPIKey: Bool = false
     @State private var isTestingConnection: Bool = false
     @State private var connectionResult: ConnectionTestState = .idle
-    @AppStorage("lumina.enableSoundEffects") private var enableSoundEffects: Bool = true
+    @AppStorage("fuguang.enableSoundEffects") private var enableSoundEffects: Bool = true
 
     private enum ConnectionTestState: Equatable {
         case idle
@@ -66,10 +66,10 @@ public struct SettingsView: View {
             }
             .onAppear {
                 apiKeyDraft = settings.apiKey
-                LuminaSoundEngine.shared.setEnabled(enableSoundEffects)
+                FuguangSoundEngine.shared.setEnabled(enableSoundEffects)
             }
             .onChange(of: enableSoundEffects) { _, enabled in
-                LuminaSoundEngine.shared.setEnabled(enabled)
+                FuguangSoundEngine.shared.setEnabled(enabled)
             }
             .onDisappear {
                 // Ensure swipe-to-dismiss never discards a typed API key (P2-4)

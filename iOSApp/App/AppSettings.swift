@@ -1,6 +1,6 @@
 import Combine
 import Foundation
-import LuminaCore
+import FuguangCore
 
 /// AI Guidance operating mode in the live viewfinder.
 public enum DirectorOperatingMode: String, CaseIterable, Identifiable, Sendable {
@@ -54,17 +54,17 @@ public final class AppSettings: ObservableObject {
     // MARK: - UserDefaults Keys
 
     private enum DefaultsKey {
-        static let baseURL = "com.lumina.camera.settings.baseURL"
-        static let modelName = "com.lumina.camera.settings.modelName"
-        static let directorMode = "com.lumina.camera.settings.directorMode"
-        static let autoPatrolInterval = "com.lumina.camera.settings.autoPatrolInterval"
-        static let darkroomThinkingEnabled = "com.lumina.camera.settings.darkroomThinkingEnabled"
-        static let darkroomReasoningEffort = "com.lumina.camera.settings.darkroomReasoningEffort"
-        static let preferProRAW = "com.lumina.camera.settings.preferProRAW"
-        static let isProMode = "com.lumina.camera.settings.isProMode"
-        static let hapticsEnabled = "com.lumina.camera.settings.hapticsEnabled"
-        static let showGridOverlay = "com.lumina.camera.settings.showGridOverlay"
-        static let mirrorFrontCameraPhotos = "com.lumina.camera.settings.mirrorFrontCameraPhotos"
+        static let baseURL = "com.fuguang.cameraman.settings.baseURL"
+        static let modelName = "com.fuguang.cameraman.settings.modelName"
+        static let directorMode = "com.fuguang.cameraman.settings.directorMode"
+        static let autoPatrolInterval = "com.fuguang.cameraman.settings.autoPatrolInterval"
+        static let darkroomThinkingEnabled = "com.fuguang.cameraman.settings.darkroomThinkingEnabled"
+        static let darkroomReasoningEffort = "com.fuguang.cameraman.settings.darkroomReasoningEffort"
+        static let preferProRAW = "com.fuguang.cameraman.settings.preferProRAW"
+        static let isProMode = "com.fuguang.cameraman.settings.isProMode"
+        static let hapticsEnabled = "com.fuguang.cameraman.settings.hapticsEnabled"
+        static let showGridOverlay = "com.fuguang.cameraman.settings.showGridOverlay"
+        static let mirrorFrontCameraPhotos = "com.fuguang.cameraman.settings.mirrorFrontCameraPhotos"
     }
 
     // MARK: - Dependencies

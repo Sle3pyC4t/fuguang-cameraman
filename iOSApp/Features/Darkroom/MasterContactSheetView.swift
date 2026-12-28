@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
@@ -232,7 +232,7 @@ public struct MasterContactSheetView: View {
                 VStack(spacing: 8) {
                     // Subtle contact-sheet header perforation strip
                     HStack {
-                        Text("LUMINA MASTER PRINT · 0\(index + 1)/0\(total)")
+                        Text("扶光 FUGUANG · MASTER PRINT · 0\(index + 1)/0\(total)")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color("AccentColor").opacity(0.85))
                         Spacer()

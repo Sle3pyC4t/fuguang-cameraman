@@ -1,24 +1,24 @@
 import AVFoundation
 import Combine
-import LuminaCore
+import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
 // MARK: - Studio ViewModel (Parent-Owned — Survives Darkroom Visits & Background Pauses!)
 
-/// Lightweight `@MainActor` coordinator binding `LuminaAgentRuntime` + `LuminaAgentHardwareBridge`
+/// Lightweight `@MainActor` coordinator binding `FuguangAgentRuntime` + `FuguangAgentHardwareBridge`
 /// to `AgentStudioView` without owning a duplicate `AVCaptureSession`.
 @MainActor
 public final class AgentStudioViewModel: ObservableObject {
     public let cameraEngine: CameraEngine
     public let dockKit: DockKitGimbalController
-    public let voiceDirector: LuminaVoiceDirector
-    public let bridge: LuminaAgentHardwareBridge
-    public let runtime: LuminaAgentRuntime
+    public let voiceDirector: FuguangVoiceDirector
+    public let bridge: FuguangAgentHardwareBridge
+    public let runtime: FuguangAgentRuntime
     public let settings: AppSettings
     public let deepSeekClient: DeepSeekClient
     public let photoExporter: PhotoExportActor
-    public let persistenceStore: LuminaPersistenceStore
+    public let persistenceStore: FuguangPersistenceStore
 
     @Published public private(set) var snapshot: AgentSessionSnapshot = .idle()
     @Published public private(set) var isRearCamera: Bool = true
@@ -48,12 +48,12 @@ public final class AgentStudioViewModel: ObservableObject {
     public init(
         cameraEngine: CameraEngine,
         dockKit: DockKitGimbalController,
-        voiceDirector: LuminaVoiceDirector,
+        voiceDirector: FuguangVoiceDirector,
         motionTracker: MotionGuidanceTracker,
         settings: AppSettings,
         deepSeekClient: DeepSeekClient,
         photoExporter: PhotoExportActor = .shared,
-        persistenceStore: LuminaPersistenceStore
+        persistenceStore: FuguangPersistenceStore
     ) {
         self.cameraEngine = cameraEngine
         self.dockKit = dockKit
@@ -63,7 +63,7 @@ public final class AgentStudioViewModel: ObservableObject {
         self.photoExporter = photoExporter
         self.persistenceStore = persistenceStore
 
-        let hardwareBridge = LuminaAgentHardwareBridge(
+        let hardwareBridge = FuguangAgentHardwareBridge(
             cameraEngine: cameraEngine,
             dockKit: dockKit,
             voiceDirector: voiceDirector,
@@ -72,7 +72,7 @@ public final class AgentStudioViewModel: ObservableObject {
             persistenceStore: persistenceStore
         )
         self.bridge = hardwareBridge
-        self.runtime = LuminaAgentRuntime(client: deepSeekClient, bridge: hardwareBridge)
+        self.runtime = FuguangAgentRuntime(client: deepSeekClient, bridge: hardwareBridge)
         self.isRearCamera = (cameraEngine.cameraPosition == .back)
 
         wireCallbacks()

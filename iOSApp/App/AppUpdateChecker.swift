@@ -2,7 +2,7 @@ import Combine
 import Foundation
 @preconcurrency import UIKit
 
-/// Metadata describing a newer Lumina release published via GitHub Releases / SideStore AltSource feed.
+/// Metadata describing a newer 扶光 (Fuguang) release published via GitHub Releases / SideStore AltSource feed.
 public struct AvailableAppUpdate: Equatable, Sendable {
     public let version: String
     public let buildVersion: String
@@ -35,13 +35,13 @@ public struct AvailableAppUpdate: Equatable, Sendable {
 public final class AppUpdateChecker: ObservableObject {
 
     public static let sourceFeedURLString =
-        "https://github.com/Sle3pyC4t/lumina-ai-camera/releases/latest/download/sidestore-source.json"
+        "https://github.com/Sle3pyC4t/fuguang-cameraman/releases/latest/download/sidestore-source.json"
 
     public static let sideStoreDeepLinkString =
-        "sidestore://source?url=https%3A%2F%2Fgithub.com%2FSle3pyC4t%2Flumina-ai-camera%2Freleases%2Flatest%2Fdownload%2Fsidestore-source.json"
+        "sidestore://source?url=https%3A%2F%2Fgithub.com%2FSle3pyC4t%2Ffuguang-cameraman%2Freleases%2Flatest%2Fdownload%2Fsidestore-source.json"
 
     public static let releasesPageURLString =
-        "https://github.com/Sle3pyC4t/lumina-ai-camera/releases/latest"
+        "https://github.com/Sle3pyC4t/fuguang-cameraman/releases/latest"
 
     @Published public private(set) var availableUpdate: AvailableAppUpdate?
     @Published public private(set) var isChecking: Bool = false
@@ -88,7 +88,7 @@ public final class AppUpdateChecker: ObservableObject {
             }
 
             let feed = try JSONDecoder().decode(SideStoreFeedPayload.self, from: data)
-            guard let app = feed.apps.first(where: { $0.bundleIdentifier == "com.lumina.camera" }) ?? feed.apps.first,
+            guard let app = feed.apps.first(where: { $0.bundleIdentifier == "com.fuguang.cameraman" }) ?? feed.apps.first,
                   let latest = app.versions.first else {
                 if !silent {
                     lastCheckMessage = "已是最新版本 \(currentVersionDisplay)"
@@ -125,7 +125,7 @@ public final class AppUpdateChecker: ObservableObject {
         }
     }
 
-    /// Opens SideStore directly to Lumina's live source feed for one-tap update/install;
+    /// Opens SideStore directly to 扶光 (Fuguang) live source feed for one-tap update/install;
     /// falls back cleanly to the GitHub Releases page when SideStore is not installed yet.
     public func openSideStoreUpdate() {
         let app = UIApplication.shared

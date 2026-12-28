@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 @preconcurrency import AVKit
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -24,7 +24,7 @@ extension ViewfinderScreen {
                 intensity: 1.0,
                 duration: 0.35
             )
-            LuminaHapticsEngine.shared.playFilmRollDetent()
+            FuguangHapticsEngine.shared.playFilmRollDetent()
         }
     }
 
@@ -423,7 +423,7 @@ extension ViewfinderScreen {
                     cinemaWhisperTask?.cancel()
                     cinemaWhisperText = nil
                 } else if !isSameLook {
-                    LuminaHapticsEngine.shared.playCinemaDevelopPulse()
+                    FuguangHapticsEngine.shared.playCinemaDevelopPulse()
                     let caption = look.moodCaption.isEmpty ? cleanCinemaPillTitle(for: look) : look.moodCaption
                     flashCinemaWhisper(caption)
                 }

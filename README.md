@@ -1,6 +1,6 @@
-# Lumina AI Camera (iOS)
+# 扶光（Fuguang）— AI 私人摄影师 (iOS)
 
-Production-grade iOS AI Camera built for **iPhone 16** and **iPhone 18 Pro** with direct **DeepSeek V4.1 Flash (`deepseek-flash`)** integration — zero custom backend required.
+Production-grade embodied iOS AI Cameraman (**扶光 / Fuguang**) built for **iPhone 16** and **iPhone 18 Pro** with direct **DeepSeek V4.1 Flash (`deepseek-flash`)** integration and official Apple **DockKit** (`Insta360 Flow 2 Pro`) motorized gimbal control — zero custom backend required.
 
 > **Philosophy**: AI acts as Cinematographer & Colorist (visual understanding -> strict JSON contracts); Apple's native AVFoundation, Metal, Core Image, Vision, and PhotoKit pipelines act as the hands (closed-loop physical lighting control + 60fps non-destructive Display P3 rendering).
 
@@ -42,33 +42,34 @@ All hardware capabilities are discovered dynamically at runtime through `CameraC
 ## Repository Layout
 
 ```text
-ai_camera/
-├── Package.swift                       # Swift 5.10 cross-platform LuminaCore package (.macOS(.v14), .iOS("18.0"))
-├── project.yml                         # XcodeGen specification (iOS 18.0+, links local LuminaCore)
-├── LuminaCamera.xcodeproj/             # Ready-to-open Xcode project (plutil-verified)
+fuguang-cameraman/
+├── Package.swift                       # Swift 5.10 cross-platform FuguangCore package (.macOS(.v14), .iOS("18.0"))
+├── project.yml                         # XcodeGen specification (iOS 18.0+, links local FuguangCore)
+├── Fuguang.xcodeproj/                  # Ready-to-open Xcode project (plutil-verified)
 ├── DESIGN.md                           # Full production architecture specification
 ├── Sources/
-│   ├── LuminaCore/
-│   │   ├── Models/                     # CameraCapabilityProfile, CameraTelemetry, DirectorDecision, ColorRecipe, BurstSelectionResult, PresetModels
+│   ├── FuguangCore/
+│   │   ├── Models/                     # CameraCapabilityProfile, CameraTelemetry, DirectorDecision, ColorRecipe, BurstSelectionResult, PresetModels, Agent*Models
 │   │   ├── Exposure/                   # ExposureSolver (4 modes + hardware guardrails + WB gain clamping)
-│   │   ├── Rendering/                  # GradingEngine, FilmEffects (Display P3 GPU Core Image pipeline)
+│   │   ├── Rendering/                  # GradingEngine, FilmEffects, FilmLUTEngine (Display P3 GPU Core Image pipeline)
 │   │   ├── Telemetry/                  # HistogramAnalyzer (<=128px GPU + vDSP clipping stats)
 │   │   ├── Vision/                     # VisionMaskEngine + GuideBoxSmoother (EMA + hysteresis)
-│   │   ├── AI/                         # DeepSeekClient, DirectorRequestCoordinator, PromptBuilder, ImageEncoder, JSONSanitizer, DeepSeekWireTypes
+│   │   ├── AI/                         # FuguangAgentRuntime, DeepSeekClient, DirectorRequestCoordinator, PromptBuilder, ImageEncoder, JSONSanitizer
 │   │   └── Storage/                    # KeychainStore (Security) + InMemorySecretStore
-│   └── LuminaTestRunner/               # Native CLT test runner (`swift run LuminaTestRunner`)
+│   └── FuguangTestRunner/              # Native CLT test runner (`swift run FuguangTestRunner`)
 ├── Tests/
-│   └── LuminaCoreTests/                # Xcode XCTest suites (ExposureSolver, ColorRecipeCodec, GradingEngine, DeepSeekClient)
+│   └── FuguangCoreTests/               # Xcode XCTest suites (ExposureSolver, ColorRecipeCodec, GradingEngine, DeepSeekClient, AgentRuntime)
 └── iOSApp/
-    ├── App/                            # AICameraApp, AppSettings
-    ├── Camera/                         # CameraEngine, VariableApertureBridge, CameraControlManager, MetalPreviewView
+    ├── App/                            # FuguangApp, AppSettings, AppUpdateChecker
+    ├── Camera/                         # CameraEngine, DockKitGimbalController, FuguangAgentHardwareBridge, FuguangHapticsEngine, FuguangSoundEngine, MetalPreviewView
     ├── Export/                         # PhotoExporter (PhotoExportActor + PhotoKit PHAdjustmentData)
-    ├── Speech/                         # SpeechCommandRecognizer (on-device SFSpeechRecognizer)
-    ├── Storage/                        # SwiftDataModels (PhotoProjectEntity, UserPresetEntity, LuminaModelContainer)
+    ├── Speech/                         # SpeechCommandRecognizer, FuguangVoiceDirector
+    ├── Storage/                        # SwiftDataModels (PhotoProjectEntity, UserPresetEntity, FuguangModelContainer)
     ├── Features/
+    │   ├── Agent/                      # AgentStudioView, AgentShootSummarySheet
     │   ├── Viewfinder/                 # ViewfinderScreen, DirectorHUDOverlay, VoiceCommandBar
-    │   ├── Darkroom/                   # DarkroomScreen, ManualSlidersSheet, BurstPickerView
-    │   ├── Presets/                    # PresetLibraryView
+    │   ├── Darkroom/                   # DarkroomScreen, MasterContactSheetView, ManualSlidersSheet, BurstPickerView
+    │   ├── Presets/                    # PresetLibraryView, FilmDNAExtractorSheet
     │   └── Settings/                   # SettingsView
     └── Resources/                      # Info.plist, Assets.xcassets
 ```
@@ -81,22 +82,22 @@ ai_camera/
 
 1. **推送代码到 GitHub**（支持创建 **Private 私有仓库**，GitHub Free 每月自带免费 macOS Actions 构建时长）：
    ```bash
-   git remote add origin https://github.com/<你的用户名>/ai_camera.git
+   git remote add origin https://github.com/Sle3pyC4t/fuguang-cameraman.git
    git push -u origin main
    ```
 2. **云端自动构建无签名 `.ipa`**：
    - 打开 GitHub 仓库 → **Actions** → **Build Unsigned iOS IPA**（推送到 `main` 会自动触发，也可点击右上角 **Run workflow** 手动触发）。
-   - 工作流在 Apple Silicon `macos-26` 上自动运行全部 `LuminaCore` 单测（`swift run LuminaTestRunner` + `swift test`）并编译打包 `LuminaCamera-unsigned.ipa`。
-   - 构建完成后，在页面底部 **Artifacts** 点击下载 **`LuminaCamera-unsigned-ipa`** 并解压得到 `LuminaCamera-unsigned.ipa`。
+   - 工作流在 Apple Silicon `macos-26` 上自动运行全部 `FuguangCore` 单测（`swift run FuguangTestRunner` + `swift test`）并编译打包 `Fuguang-unsigned.ipa`。
+   - 构建完成后，在页面底部 **Artifacts** 点击下载 **`Fuguang-unsigned-ipa`** 并解压得到 `Fuguang-unsigned.ipa`。
 3. **用 Sideloadly 签名装入 iPhone**：
    - 在 Mac 或 Windows 下载安装免费工具 [Sideloadly](https://sideloadly.io/)，用数据线连接 **iPhone 16** 或 **iPhone 18 Pro** 并在手机上点击「信任此电脑」。
-   - 将 `LuminaCamera-unsigned.ipa` 拖入 Sideloadly，在 **Apple Account** 输入你的**普通免费 Apple ID**（本工程不包含任何 iCloud/Push/App Groups 等付费专属权限，`SwiftData` 强制纯本地存储，免费账号 100% 兼容）。
+   - 将 `Fuguang-unsigned.ipa` 拖入 Sideloadly，在 **Apple Account** 输入你的**普通免费 Apple ID**（本工程不包含任何 iCloud/Push/App Groups 等付费专属权限，`SwiftData` 强制纯本地存储，免费账号 100% 兼容）。
    - 建议保持默认自动 Bundle ID，并开启 **Wi-Fi 自动续签**（免费 Apple ID 证书有效期 7 天，连同一 Wi-Fi 自动续签无需反复插线）。
    - 点击 **Start** 等待安装完成。
 4. **iPhone 首次打开设置**：
    - **开启开发者模式**（iOS 18+ 首次侧载必做）：iPhone **设置 → 隐私与安全性 → 开发者模式** → 开启并按提示重启。
    - **信任个人证书**：iPhone **设置 → 通用 → VPN 与设备管理** → 点选你的 Apple ID → **信任**。
-   - 回到桌面打开 **Lumina** → 点击右上角 **⚙ 设置** → 填入 DeepSeek API Key 即可开拍！
+   - 回到桌面打开 **扶光** → 点击右上角 **⚙ 设置** → 填入 DeepSeek API Key 即可开拍！
 
 ---
 
@@ -104,17 +105,17 @@ ai_camera/
 
 ### 1. Run Cross-Platform Core Build & Unit Tests (macOS CLI / CLT or Xcode)
 
-`LuminaCore` is 100% cross-platform between macOS 14+ and iOS 18+ (zero UIKit/AppKit dependencies).
+`FuguangCore` is 100% cross-platform between macOS 14+ and iOS 18+ (zero UIKit/AppKit dependencies).
 
 ```bash
-# Build LuminaCore library
+# Build FuguangCore library
 swift build
 
 # Run the native standalone test runner (works even on CommandLineTools-only Macs without Xcode.app)
-swift run LuminaTestRunner
+swift run FuguangTestRunner
 
 # Run filtered tests
-swift run LuminaTestRunner --filter ExposureSolver
+swift run FuguangTestRunner --filter ExposureSolver
 
 # On a Mac with Xcode.app installed, run full XCTest target
 swift test
@@ -122,16 +123,16 @@ swift test
 
 ### 2. Open in Xcode & Sign to iPhone 16 / iPhone 18 Pro
 
-1. Open `LuminaCamera.xcodeproj` in **Xcode 16+** (or regenerate anytime with `xcodegen generate` from `project.yml`).
-2. Select the `LuminaCamera` target -> **Signing & Capabilities** -> pick your Apple Developer Team (Automatic Signing is pre-enabled).
+1. Open `Fuguang.xcodeproj` in **Xcode 16+** (or regenerate anytime with `xcodegen generate` from `project.yml`).
+2. Select the `Fuguang` target -> **Signing & Capabilities** -> pick your Apple Developer Team (Automatic Signing is pre-enabled).
 3. Connect your **iPhone 16** or **iPhone 18 Pro** via USB, select it as the run destination, and press **Cmd+R**.
-4. *(Optional — iPhone 18 Pro Physical Variable Aperture SDK)*: `VariableApertureBridge.swift` compiles cleanly on Xcode 16 (iOS 18 SDK) out of the box and dynamically activates native physical iris controls on iPhone 18 Pro runtimes via runtime selector dispatch (or direct SDK compilation when built with the corresponding newer iOS SDK / `-DLUMINA_VARIABLE_APERTURE_SDK`).
+4. *(Optional — iPhone 18 Pro Physical Variable Aperture SDK)*: `VariableApertureBridge.swift` compiles cleanly on Xcode 16 (iOS 18 SDK) out of the box and dynamically activates native physical iris controls on iPhone 18 Pro runtimes via runtime selector dispatch (or direct SDK compilation when built with the corresponding newer iOS SDK / `-DFUGUANG_VARIABLE_APERTURE_SDK`).
 
 ---
 
 ## DeepSeek V4.1 Flash Setup
 
-1. Launch **Lumina** on your iPhone — the viewfinder opens immediately without any login gate.
+1. Launch **扶光 (Fuguang)** on your iPhone — the viewfinder opens immediately without any login gate.
 2. Tap the **Settings (`⚙`)** button in the top-right corner of the viewfinder.
 3. Paste your DeepSeek API Key (`sk-...`) — it is encrypted and stored exclusively in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
 4. Verify or customize:

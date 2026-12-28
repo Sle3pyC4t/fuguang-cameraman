@@ -3,7 +3,7 @@ import CoreGraphics
 @preconcurrency import CoreHaptics
 @preconcurrency import CoreMotion
 import Foundation
-import LuminaCore
+import FuguangCore
 import UIKit
 
 
@@ -130,12 +130,12 @@ extension MotionGuidanceTracker {
 
         // V3.0 Mechanical horizon zero-crossing detent: clicks ONCE entering |roll| <= 0.8°,
         // re-arms only after tilting clearly past >= 2.2° (zero rattle!).
-        // Sound & haptics toggles are independently respected inside LuminaHapticsEngine / LuminaSoundEngine.
+        // Sound & haptics toggles are independently respected inside FuguangHapticsEngine / FuguangSoundEngine.
         if !orientation.isUprightForHorizon {
             isInsideHorizonZeroBand = false
         } else if !isInsideHorizonZeroBand && absHorizon <= 0.8 {
             isInsideHorizonZeroBand = true
-            LuminaHapticsEngine.shared.playHorizonZeroDetent()
+            FuguangHapticsEngine.shared.playHorizonZeroDetent()
         } else if isInsideHorizonZeroBand && absHorizon >= 2.2 {
             isInsideHorizonZeroBand = false
         }
@@ -298,7 +298,7 @@ extension MotionGuidanceTracker {
 
     /// Celebratory crisp double-detent haptic + subtle optical lock click ONLY when AI explicitly confirms the shot is clean!
     internal func triggerLockInHaptic() {
-        LuminaSoundEngine.shared.playOpticalLockConfirm()
+        FuguangSoundEngine.shared.playOpticalLockConfirm()
         guard hapticsEnabled else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard (now - lastLockHapticTimestamp) >= Self.hapticCooldownSeconds else { return }

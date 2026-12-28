@@ -1,11 +1,11 @@
 import Combine
 import Foundation
-import LuminaCore
+import FuguangCore
 import SwiftData
 
 // MARK: - Shared JSON Codec Helpers
 
-private enum LuminaEntityCodec {
+private enum FuguangEntityCodec {
     static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -27,7 +27,7 @@ private enum LuminaEntityCodec {
 // MARK: - PhotoProjectEntity
 
 /// SwiftData persistent entity backing a non-destructive AI Darkroom editing project.
-/// Bridges 1:1 with `LuminaCore.PhotoProjectDTO`.
+/// Bridges 1:1 with `FuguangCore.PhotoProjectDTO`.
 @Model
 public final class PhotoProjectEntity {
     @Attribute(.unique) public var id: UUID
@@ -55,13 +55,13 @@ public final class PhotoProjectEntity {
         self.updatedAt = updatedAt
         self.telemetryJSON = telemetryJSON
         self.currentRecipeJSON = currentRecipeJSON.isEmpty
-            ? LuminaEntityCodec.encode(ColorRecipe.identity)
+            ? FuguangEntityCodec.encode(ColorRecipe.identity)
             : currentRecipeJSON
         self.recipeHistoryJSON = recipeHistoryJSON.isEmpty
-            ? LuminaEntityCodec.encode([ColorRecipe]())
+            ? FuguangEntityCodec.encode([ColorRecipe]())
             : recipeHistoryJSON
         self.chatHistoryJSON = chatHistoryJSON.isEmpty
-            ? LuminaEntityCodec.encode([ChatTurnDTO]())
+            ? FuguangEntityCodec.encode([ChatTurnDTO]())
             : chatHistoryJSON
     }
 
@@ -69,37 +69,37 @@ public final class PhotoProjectEntity {
 
     public var telemetry: CameraTelemetry? {
         get {
-            telemetryJSON.flatMap { LuminaEntityCodec.decode(CameraTelemetry.self, from: $0) }
+            telemetryJSON.flatMap { FuguangEntityCodec.decode(CameraTelemetry.self, from: $0) }
         }
         set {
-            telemetryJSON = newValue.map { LuminaEntityCodec.encode($0) }
+            telemetryJSON = newValue.map { FuguangEntityCodec.encode($0) }
         }
     }
 
     public var currentRecipe: ColorRecipe {
         get {
-            LuminaEntityCodec.decode(ColorRecipe.self, from: currentRecipeJSON)?.clamped() ?? .identity
+            FuguangEntityCodec.decode(ColorRecipe.self, from: currentRecipeJSON)?.clamped() ?? .identity
         }
         set {
-            currentRecipeJSON = LuminaEntityCodec.encode(newValue.clamped())
+            currentRecipeJSON = FuguangEntityCodec.encode(newValue.clamped())
         }
     }
 
     public var recipeHistory: [ColorRecipe] {
         get {
-            LuminaEntityCodec.decode([ColorRecipe].self, from: recipeHistoryJSON) ?? []
+            FuguangEntityCodec.decode([ColorRecipe].self, from: recipeHistoryJSON) ?? []
         }
         set {
-            recipeHistoryJSON = LuminaEntityCodec.encode(newValue.map { $0.clamped() })
+            recipeHistoryJSON = FuguangEntityCodec.encode(newValue.map { $0.clamped() })
         }
     }
 
     public var chatHistory: [ChatTurnDTO] {
         get {
-            LuminaEntityCodec.decode([ChatTurnDTO].self, from: chatHistoryJSON) ?? []
+            FuguangEntityCodec.decode([ChatTurnDTO].self, from: chatHistoryJSON) ?? []
         }
         set {
-            chatHistoryJSON = LuminaEntityCodec.encode(newValue)
+            chatHistoryJSON = FuguangEntityCodec.encode(newValue)
         }
     }
 
@@ -111,10 +111,10 @@ public final class PhotoProjectEntity {
             phAssetLocalID: dto.phAssetLocalID,
             createdAt: dto.createdAt,
             updatedAt: dto.updatedAt,
-            telemetryJSON: dto.telemetry.map { LuminaEntityCodec.encode($0) },
-            currentRecipeJSON: LuminaEntityCodec.encode(dto.currentRecipe.clamped()),
-            recipeHistoryJSON: LuminaEntityCodec.encode(dto.recipeHistory.map { $0.clamped() }),
-            chatHistoryJSON: LuminaEntityCodec.encode(dto.chatHistory)
+            telemetryJSON: dto.telemetry.map { FuguangEntityCodec.encode($0) },
+            currentRecipeJSON: FuguangEntityCodec.encode(dto.currentRecipe.clamped()),
+            recipeHistoryJSON: FuguangEntityCodec.encode(dto.recipeHistory.map { $0.clamped() }),
+            chatHistoryJSON: FuguangEntityCodec.encode(dto.chatHistory)
         )
     }
 
@@ -144,7 +144,7 @@ public final class PhotoProjectEntity {
 // MARK: - UserPresetEntity
 
 /// SwiftData persistent entity backing a saved film look / AI color recipe preset.
-/// Bridges 1:1 with `LuminaCore.UserPresetDTO`.
+/// Bridges 1:1 with `FuguangCore.UserPresetDTO`.
 @Model
 public final class UserPresetEntity {
     @Attribute(.unique) public var id: UUID
@@ -170,7 +170,7 @@ public final class UserPresetEntity {
         self.id = id
         self.name = name
         self.recipeJSON = recipeJSON.isEmpty
-            ? LuminaEntityCodec.encode(ColorRecipe.identity)
+            ? FuguangEntityCodec.encode(ColorRecipe.identity)
             : recipeJSON
         self.thumbnailData = thumbnailData
         self.isPinnedToViewfinder = isPinnedToViewfinder
@@ -183,19 +183,19 @@ public final class UserPresetEntity {
 
     public var recipe: ColorRecipe {
         get {
-            LuminaEntityCodec.decode(ColorRecipe.self, from: recipeJSON)?.clamped() ?? .identity
+            FuguangEntityCodec.decode(ColorRecipe.self, from: recipeJSON)?.clamped() ?? .identity
         }
         set {
-            recipeJSON = LuminaEntityCodec.encode(newValue.clamped())
+            recipeJSON = FuguangEntityCodec.encode(newValue.clamped())
         }
     }
 
     public var filmDNA: FilmDNARecipe? {
         get {
-            filmDNAJSON.flatMap { LuminaEntityCodec.decode(FilmDNARecipe.self, from: $0)?.clamped() }
+            filmDNAJSON.flatMap { FuguangEntityCodec.decode(FilmDNARecipe.self, from: $0)?.clamped() }
         }
         set {
-            filmDNAJSON = newValue.map { LuminaEntityCodec.encode($0.clamped()) }
+            filmDNAJSON = newValue.map { FuguangEntityCodec.encode($0.clamped()) }
         }
     }
 
@@ -205,12 +205,12 @@ public final class UserPresetEntity {
         UserPresetEntity(
             id: dto.id,
             name: dto.name,
-            recipeJSON: LuminaEntityCodec.encode(dto.recipe.clamped()),
+            recipeJSON: FuguangEntityCodec.encode(dto.recipe.clamped()),
             thumbnailData: dto.thumbnailData,
             isPinnedToViewfinder: dto.isPinnedToViewfinder,
             createdAt: dto.createdAt,
             updatedAt: dto.updatedAt,
-            filmDNAJSON: dto.filmDNA.map { LuminaEntityCodec.encode($0.clamped()) }
+            filmDNAJSON: dto.filmDNA.map { FuguangEntityCodec.encode($0.clamped()) }
         )
     }
 
@@ -237,13 +237,13 @@ public final class UserPresetEntity {
     }
 }
 
-// MARK: - LuminaModelContainer
+// MARK: - FuguangModelContainer
 
-/// Factory and asynchronous initializer for the Lumina SwiftData stack.
+/// Factory and asynchronous initializer for the 扶光 SwiftData stack.
 ///
 /// Supports off-main-thread initialization (`makeContainerAsync`) so app cold start opens directly
 /// into the live viewfinder in `< 0.5s` without waiting on SQLite store setup.
-public enum LuminaModelContainer {
+public enum FuguangModelContainer {
 
     public static var schema: Schema {
         Schema([
@@ -257,7 +257,7 @@ public enum LuminaModelContainer {
     /// paid entitlements.
     public static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
         let configuration = ModelConfiguration(
-            "LuminaCameraStore",
+            "FuguangStore",
             schema: schema,
             isStoredInMemoryOnly: inMemory,
             allowsSave: true,
@@ -275,7 +275,7 @@ public enum LuminaModelContainer {
         if let fallback = try? makeContainer(inMemory: true) {
             return fallback
         }
-        fatalError("Failed to initialize Lumina SwiftData ModelContainer.")
+        fatalError("Failed to initialize 扶光 SwiftData ModelContainer.")
     }
 
     /// Initializes the SwiftData `ModelContainer`, seeds starter built-in presets, and pre-compiles
@@ -301,7 +301,7 @@ public enum LuminaModelContainer {
         }
     }
 
-    private static let builtInSchemaVersionKey = "lumina.presets.builtinSchemaVersion"
+    private static let builtInSchemaVersionKey = "fuguang.presets.builtinSchemaVersion"
     private static let currentBuiltInSchemaVersion = 3
     private static let legacyBuiltInNames: Set<String> = [
         // Legacy V1 names
@@ -380,12 +380,12 @@ public enum LuminaModelContainer {
     }
 }
 
-// MARK: - LuminaPersistenceStore
+// MARK: - FuguangPersistenceStore
 
-/// `@MainActor` observable repository bridging SwiftData entities to Sendable `LuminaCore` DTOs
+/// `@MainActor` observable repository bridging SwiftData entities to Sendable `FuguangCore` DTOs
 /// for clean SwiftUI consumption across Viewfinder, Darkroom, and Preset Library screens.
 @MainActor
-public final class LuminaPersistenceStore: ObservableObject {
+public final class FuguangPersistenceStore: ObservableObject {
 
     @Published public private(set) var presets: [UserPresetDTO] = UserPresetDTO.builtInPresets
     @Published public private(set) var pinnedPresets: [UserPresetDTO] = UserPresetDTO.builtInPresets
@@ -415,7 +415,7 @@ public final class LuminaPersistenceStore: ObservableObject {
             reloadAll()
             return
         }
-        let created = await LuminaModelContainer.makeContainerAsync(inMemory: inMemory)
+        let created = await FuguangModelContainer.makeContainerAsync(inMemory: inMemory)
         container = created
         isReady = true
         flushPendingEarlyMutations(into: created)

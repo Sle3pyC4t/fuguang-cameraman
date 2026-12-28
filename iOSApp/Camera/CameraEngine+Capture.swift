@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif
@@ -331,7 +331,7 @@ extension CameraEngine {
         isCapturingPhoto = true
         defer { isCapturingPhoto = false }
 
-        LuminaHapticsEngine.shared.playShutterMechanicalRelease()
+        FuguangHapticsEngine.shared.playShutterMechanicalRelease()
 
         let captured = try await performSinglePhotoCapture()
         if captureSeq >= latestCommittedCaptureSequence {

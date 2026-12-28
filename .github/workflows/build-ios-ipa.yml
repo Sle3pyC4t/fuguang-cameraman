@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-ipa:
-    name: Build & Package LuminaCamera IPA
+    name: Build & Package Fuguang IPA
     runs-on: macos-26
     timeout-minutes: 30
 
@@ -35,7 +35,7 @@ jobs:
           echo "build_version=${BUILD_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "Building Lumina ${TAG} (build ${BUILD_VER}, commit ${SHORT_SHA})"
+          echo "Building 扶光 Fuguang ${TAG} (build ${BUILD_VER}, commit ${SHORT_SHA})"
 
       - name: Inspect Xcode & Swift toolchain
         run: |
@@ -43,10 +43,10 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Run LuminaCore CLI Test Runner
-        run: swift run LuminaTestRunner
+      - name: Run FuguangCore CLI Test Runner
+        run: swift run FuguangTestRunner
 
-      - name: Run LuminaCore Xcode XCTest Suite
+      - name: Run FuguangCore Xcode XCTest Suite
         run: swift test
 
       - name: Generate Xcode Project via XcodeGen
@@ -57,15 +57,15 @@ jobs:
           fi
           xcodegen --version
           xcodegen generate --spec project.yml
-          plutil -lint LuminaCamera.xcodeproj/project.pbxproj
+          plutil -lint Fuguang.xcodeproj/project.pbxproj
           plutil -lint iOSApp/Resources/Info.plist
           grep -q "NSBluetoothAlwaysUsageDescription" iOSApp/Resources/Info.plist
 
-      - name: Build LuminaCamera (Unsigned Release iOS)
+      - name: Build Fuguang (Unsigned Release iOS)
         run: |
           xcodebuild \
-            -project LuminaCamera.xcodeproj \
-            -scheme LuminaCamera \
+            -project Fuguang.xcodeproj \
+            -scheme Fuguang \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
@@ -85,32 +85,32 @@ jobs:
           TAG="${{ steps.version.outputs.tag }}"
           SHORT_SHA="${{ steps.version.outputs.short_sha }}"
           REPO="${GITHUB_REPOSITORY}"
-          VERSIONED_IPA="LuminaCamera-${TAG}.ipa"
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LuminaCamera.app"
+          VERSIONED_IPA="Fuguang-${TAG}.ipa"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Fuguang.app"
 
           if [ ! -d "$APP_PATH" ]; then
             echo "ERROR: Expected app bundle not found at $APP_PATH"
             exit 1
           fi
 
-          rm -rf Payload LuminaCamera-unsigned.ipa "$VERSIONED_IPA" sidestore-source.json app-icon.png
+          rm -rf Payload Fuguang-unsigned.ipa "$VERSIONED_IPA" sidestore-source.json app-icon.png
           mkdir -p Payload
-          cp -R "$APP_PATH" Payload/LuminaCamera.app
-          rm -rf Payload/LuminaCamera.app/_CodeSignature
+          cp -R "$APP_PATH" Payload/Fuguang.app
+          rm -rf Payload/Fuguang.app/_CodeSignature
 
           # Explicitly stamp CFBundleShortVersionString and CFBundleVersion for SideStore version detection
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${MARKETING_VER}" Payload/LuminaCamera.app/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VER}" Payload/LuminaCamera.app/Info.plist
-          plutil -lint Payload/LuminaCamera.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${MARKETING_VER}" Payload/Fuguang.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VER}" Payload/Fuguang.app/Info.plist
+          plutil -lint Payload/Fuguang.app/Info.plist
 
           zip -r -y "$VERSIONED_IPA" Payload
-          cp "$VERSIONED_IPA" LuminaCamera-unsigned.ipa
+          cp "$VERSIONED_IPA" Fuguang-unsigned.ipa
           cp iOSApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png app-icon.png
 
           echo "Verifying IPA bundle integrity..."
-          unzip -l "$VERSIONED_IPA" | grep -E "Payload/LuminaCamera\.app/Info\.plist$"
-          unzip -l "$VERSIONED_IPA" | grep -E "Payload/LuminaCamera\.app/LuminaCamera$"
-          ls -lh "$VERSIONED_IPA" LuminaCamera-unsigned.ipa app-icon.png
+          unzip -l "$VERSIONED_IPA" | grep -E "Payload/Fuguang\.app/Info\.plist$"
+          unzip -l "$VERSIONED_IPA" | grep -E "Payload/Fuguang\.app/Fuguang$"
+          ls -lh "$VERSIONED_IPA" Fuguang-unsigned.ipa app-icon.png
 
           IPA_BYTES=$(stat -f%z "$VERSIONED_IPA")
           ISO_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -126,20 +126,20 @@ jobs:
           website_url = f"https://github.com/{repo}"
 
           source = {
-              "name": "Lumina AI Camera",
-              "subtitle": "Direct DeepSeek AI Camera & 3D LUT Film Darkroom",
-              "description": "Official SideStore / AltStore release feed for Lumina AI Camera (iPhone 16 & iPhone 18 Pro).",
+              "name": "扶光 Fuguang",
+              "subtitle": "AI 私人摄影师 · 具身云台导演",
+              "description": "Official SideStore / AltStore release feed for 扶光 (Fuguang) — Autonomous Embodied AI Cameraman (iPhone 16 & iPhone 18 Pro + Apple DockKit).",
               "iconURL": icon_url,
               "website": website_url,
               "tintColor": "#F5A623",
-              "featuredApps": ["com.lumina.camera"],
+              "featuredApps": ["com.fuguang.cameraman"],
               "apps": [
                   {
-                      "name": "Lumina",
-                      "bundleIdentifier": "com.lumina.camera",
-                      "developerName": "Lumina Camera",
-                      "subtitle": "AI 拍照引导 · 3D LUT 胶片滤镜 · AI 修图暗房",
-                      "localizedDescription": "专业直觉系 AI 相机：支持 60fps 构图引导与横竖屏自适应、实时 3D LUT 电影胶片滤镜、连拍挑片与自然语言 AI 修图暗房。",
+                      "name": "扶光",
+                      "bundleIdentifier": "com.fuguang.cameraman",
+                      "developerName": "扶光 Fuguang",
+                      "subtitle": "AI 私人摄影师 · 具身云台导演",
+                      "localizedDescription": "扶光（Fuguang）——你的具身 AI 私人摄影师：支持 Apple DockKit 电动云台自主寻景控镜、语音导拍、实时 3D LUT 电影胶片滤镜、一拍三境大师灯箱与自然语言暗房。",
                       "iconURL": icon_url,
                       "tintColor": "#F5A623",
                       "category": "photo-video",
@@ -148,7 +148,7 @@ jobs:
                               "version": marketing_ver,
                               "buildVersion": build_ver,
                               "date": iso_date,
-                              "localizedDescription": f"Lumina {tag} ({short_sha}): {commit_msg}",
+                              "localizedDescription": f"扶光 {tag} ({short_sha}): {commit_msg}",
                               "downloadURL": download_url,
                               "size": int(ipa_bytes),
                               "minOSVersion": "18.0",
@@ -160,11 +160,12 @@ jobs:
                       "appPermissions": {
                           "entitlements": [],
                           "privacy": {
-                              "NSCameraUsageDescription": "Lumina 需要使用相机来拍照、实时预览滤镜并提供智能拍照引导。",
-                              "NSPhotoLibraryUsageDescription": "Lumina 需要访问系统相册，用于导入照片修图并支持随时还原原图。",
-                              "NSPhotoLibraryAddUsageDescription": "Lumina 需要将拍好和修好的照片保存到你的系统相册。",
-                              "NSMicrophoneUsageDescription": "Lumina 需要使用麦克风，让你按住说话就能指挥相机拍照和修图。",
-                              "NSSpeechRecognitionUsageDescription": "Lumina 需要语音识别，将你的口头指令即时转换成拍照与修图操作。",
+                              "NSBluetoothAlwaysUsageDescription": "扶光需要使用蓝牙与 Apple DockKit 连接并控制 Insta360 Flow 2 Pro 等电动云台。",
+                              "NSCameraUsageDescription": "扶光需要使用相机来拍照、实时预览滤镜并提供智能拍照引导。",
+                              "NSPhotoLibraryUsageDescription": "扶光需要访问系统相册，用于导入照片修图并支持随时还原原图。",
+                              "NSPhotoLibraryAddUsageDescription": "扶光需要将拍好和修好的照片保存到你的系统相册。",
+                              "NSMicrophoneUsageDescription": "扶光需要使用麦克风，让你说话就能指挥私人摄影师拍照和修图。",
+                              "NSSpeechRecognitionUsageDescription": "扶光需要语音识别，将你的口头指令即时转换成拍照与修图操作。",
                           },
                       },
                   }
@@ -184,10 +185,10 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LuminaCamera-unsigned-ipa
+          name: Fuguang-unsigned-ipa
           path: |
-            LuminaCamera-unsigned.ipa
-            LuminaCamera-${{ steps.version.outputs.tag }}.ipa
+            Fuguang-unsigned.ipa
+            Fuguang-${{ steps.version.outputs.tag }}.ipa
             sidestore-source.json
           retention-days: 30
           if-no-files-found: error
@@ -201,30 +202,30 @@ jobs:
           MARKETING_VER="${{ steps.version.outputs.marketing_version }}"
           BUILD_VER="${{ steps.version.outputs.build_version }}"
           SHORT_SHA="${{ steps.version.outputs.short_sha }}"
-          VERSIONED_IPA="LuminaCamera-${TAG}.ipa"
+          VERSIONED_IPA="Fuguang-${TAG}.ipa"
           COMMIT_MSG=$(git log -1 --pretty=%s)
 
-          RELEASE_NOTES="## Lumina AI Camera ${TAG} (Build ${BUILD_VER})
+          RELEASE_NOTES="## 扶光 Fuguang ${TAG} (Build ${BUILD_VER})
 
           - **Commit**: \`${SHORT_SHA}\` — ${COMMIT_MSG}
-          - **目标系统**: iOS 18.0+（运行时自适应 iPhone 16 与 iPhone 18 Pro 全部光学镜头、ProRAW 与可变光圈）
+          - **目标系统**: iOS 18.0+（原生适配 iPhone 16 与 iPhone 18 Pro 光学镜头、ProRAW、可变光圈与 Apple DockKit Flow 2 Pro 电动云台）
           - **SideStore 一键源地址**: \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json\`
-          - **手动安装文件**: 下载下方 \`${VERSIONED_IPA}\` 或 \`LuminaCamera-unsigned.ipa\`（支持 SideStore / Sideloadly / AltStore 免费 Apple ID 签名）"
+          - **手动安装文件**: 下载下方 \`${VERSIONED_IPA}\` 或 \`Fuguang-unsigned.ipa\`（支持 SideStore / Sideloadly / AltStore 免费 Apple ID 签名）"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               "$VERSIONED_IPA" \
-              LuminaCamera-unsigned.ipa \
+              Fuguang-unsigned.ipa \
               sidestore-source.json \
               app-icon.png \
               --clobber
           else
             gh release create "$TAG" \
               "$VERSIONED_IPA" \
-              LuminaCamera-unsigned.ipa \
+              Fuguang-unsigned.ipa \
               sidestore-source.json \
               app-icon.png \
-              --title "Lumina ${TAG}" \
+              --title "扶光 ${TAG}" \
               --notes "$RELEASE_NOTES" \
               --latest
           fi
@@ -232,15 +233,15 @@ jobs:
       - name: Write Installation Summary
         run: |
           TAG="${{ steps.version.outputs.tag }}"
-          IPA_SIZE=$(du -h "LuminaCamera-${TAG}.ipa" | awk '{print $1}')
+          IPA_SIZE=$(du -h "Fuguang-${TAG}.ipa" | awk '{print $1}')
           SOURCE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json"
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
-          ## Lumina AI Camera ${TAG} — 无签名 iOS 安装包与 SideStore 源发布成功
+          ## 扶光 Fuguang ${TAG} — 无签名 iOS 安装包与 SideStore 源发布成功
 
           - **正式版本**：\`${TAG}\`（IPA 大小：\`${IPA_SIZE}\`）
-          - **核心单测**：\`swift run LuminaTestRunner\` 与 \`swift test\`（XCTest）全部通过
+          - **核心单测**：\`swift run FuguangTestRunner\` 与 \`swift test\`（XCTest）全部通过
           - **SideStore 一键源**：\`${SOURCE_URL}\`
-          - **GitHub Release**：已自动发布最新 Release 并附带 \`LuminaCamera-${TAG}.ipa\`、\`LuminaCamera-unsigned.ipa\`、\`sidestore-source.json\`、\`app-icon.png\`
+          - **GitHub Release**：已自动发布最新 Release 并附带 \`Fuguang-${TAG}.ipa\`、\`Fuguang-unsigned.ipa\`、\`sidestore-source.json\`、\`app-icon.png\`
 
           ---
 
@@ -249,11 +250,11 @@ jobs:
           1. 在 iPhone 上安装 [SideStore](https://sidestore.io/)，开启 WireGuard / StosVPN 本地续签环境。
           2. 在 SideStore → **Sources（源）** → 右上角 **+** 粘贴源地址：
              \`${SOURCE_URL}\`
-          3. 搜索 **Lumina** 点击安装；以后每次新版本构建完成后，在 Lumina App 的 **设置** 顶部会直接提示 **「发现新版本 → 一键更新」**，点一下即可跳回 SideStore 更新！
+          3. 搜索 **扶光** 点击安装；以后每次新版本构建完成后，在扶光 App 的 **设置** 顶部会直接提示 **「发现新版本 → 一键更新」**，点一下即可跳回 SideStore 更新！
 
           ### 方式二：通过 Sideloadly 安装到 iPhone（无需本地 Xcode）
 
-          1. 下载本页面底部 Artifacts 或 Releases 中的 \`LuminaCamera-unsigned.ipa\`。
+          1. 下载本页面底部 Artifacts 或 Releases 中的 \`Fuguang-unsigned.ipa\`。
           2. 在 Mac/Windows 打开 [Sideloadly](https://sideloadly.io/) 连接 iPhone 并用普通免费 Apple ID 签名安装。
           3. 首次运行前往 iPhone **设置 → 通用 → VPN 与设备管理** 信任证书即可。
           EOF

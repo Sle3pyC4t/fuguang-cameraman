@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreImage
 import CoreVideo
 import Foundation
-import LuminaCore
+import FuguangCore
 import Metal
 import MetalKit
 import SwiftUI
@@ -18,7 +18,7 @@ public enum PreviewContentMode: Equatable, Sendable {
 }
 
 /// Zero-copy GPU Display P3 Metal renderer consuming live `CVPixelBuffer` camera frames at 60fps
-/// and rendering them through `LuminaCore.GradingEngine` directly into a `CAMetalLayer` drawable texture
+/// and rendering them through `FuguangCore.GradingEngine` directly into a `CAMetalLayer` drawable texture
 /// on a dedicated off-main-thread serial `metalRenderQueue` (`.userInteractive`).
 ///
 /// V2.3 Zero-Lag Architecture:
@@ -67,7 +67,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     public nonisolated var metalDevice: MTLDevice? { pipeline.metalDevice }
 
     internal nonisolated let metalRenderQueue = DispatchQueue(
-        label: "com.lumina.camera.metal.render.queue",
+        label: "com.fuguang.cameraman.metal.render.queue",
         qos: .userInteractive
     )
     /// Caps concurrent Metal drawables at 2 (< 3-drawable layer pool) so `nextDrawable()` never stalls.

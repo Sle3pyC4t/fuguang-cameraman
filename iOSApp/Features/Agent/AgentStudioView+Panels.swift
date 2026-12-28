@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 extension AgentStudioView {

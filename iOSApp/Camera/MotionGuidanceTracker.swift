@@ -3,13 +3,13 @@ import CoreGraphics
 @preconcurrency import CoreHaptics
 @preconcurrency import CoreMotion
 import Foundation
-import LuminaCore
+import FuguangCore
 import UIKit
 
 // MARK: - Isolated 0Hz-Idle Auxiliary Observable Models (Zero 60Hz Viewfinder Churn)
 
 /// Lightweight 0Hz-idle observable publishing discrete physical gravity orientation (`0°`, `+90°`, `-90°`)
-/// derived directly from `CMDeviceMotion.gravity` via `LuminaCore.PhysicalOrientationDetector`.
+/// derived directly from `CMDeviceMotion.gravity` via `FuguangCore.PhysicalOrientationDetector`.
 ///
 /// 100% immune to iOS Portrait Orientation Lock and emits `objectWillChange` ONLY on real 90°
 /// physical rotations after `0.25s` dwell — zero idle SwiftUI diffing!
@@ -114,9 +114,9 @@ public struct MotionAttitudeSnapshot: Equatable, Sendable {
 /// - **Isolated 0Hz Models**: Exposes `orientationModel: DeviceOrientationModel` (for UI rotation) and
 ///   `alignmentBadgeModel: AlignmentBadgeModel` (for Shutter halo) so root `ViewfinderScreen` NEVER
 ///   needs to observe `MotionGuidanceTracker` directly.
-/// - **Portrait-Lock-Immune Gravity Rotation**: Uses `LuminaCore.PhysicalOrientationDetector` directly on
+/// - **Portrait-Lock-Immune Gravity Rotation**: Uses `FuguangCore.PhysicalOrientationDetector` directly on
 ///   `CMDeviceMotion.gravity` and forwards transitions automatically to `CameraEngine.updatePhysicalOrientation(_:)`.
-/// - **Hands-Free Auto-Steady Trigger**: Integrates `LuminaCore.SteadyHoldDetector` (`0.55s` steady upright
+/// - **Hands-Free Auto-Steady Trigger**: Integrates `FuguangCore.SteadyHoldDetector` (`0.55s` steady upright
 ///   trigger, silent while swinging, re-arms on `recordShotCaptured()` or `>= 22°` scene turn).
 @MainActor
 public final class MotionGuidanceTracker: ObservableObject {
@@ -175,7 +175,7 @@ public final class MotionGuidanceTracker: ObservableObject {
     /// Enables or mutes lock-in and mechanical detent haptic taps.
     public var hapticsEnabled: Bool = true {
         didSet {
-            LuminaHapticsEngine.shared.isEnabled = hapticsEnabled
+            FuguangHapticsEngine.shared.isEnabled = hapticsEnabled
         }
     }
 
@@ -250,7 +250,7 @@ public final class MotionGuidanceTracker: ObservableObject {
     internal nonisolated(unsafe) let motionManager = CMMotionManager()
     internal let motionQueue: OperationQueue = {
         let queue = OperationQueue()
-        queue.name = "com.lumina.camera.motion.queue"
+        queue.name = "com.fuguang.cameraman.motion.queue"
         queue.qualityOfService = .userInteractive
         queue.maxConcurrentOperationCount = 1
         return queue
@@ -290,7 +290,7 @@ public final class MotionGuidanceTracker: ObservableObject {
         alignmentBadgeModel: AlignmentBadgeModel? = nil
     ) {
         self.hapticsEnabled = hapticsEnabled
-        LuminaHapticsEngine.shared.isEnabled = hapticsEnabled
+        FuguangHapticsEngine.shared.isEnabled = hapticsEnabled
         self.stateMachine = GuidanceStateMachine(configuration: configuration)
         self.steadyHoldDetector = SteadyHoldDetector(configuration: steadyConfiguration)
         self.orientationModel = orientationModel ?? DeviceOrientationModel()

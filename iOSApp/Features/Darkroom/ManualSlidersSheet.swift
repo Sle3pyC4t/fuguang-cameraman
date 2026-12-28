@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 /// Two-tier adjustment panel bound two-way to `ColorRecipe`:

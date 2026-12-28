@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 @preconcurrency import AVKit
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -272,11 +272,11 @@ extension ViewfinderScreen {
     }
     internal var cameraModeSwitchStrip: some View {
         HStack(spacing: 24) {
-            ForEach(LuminaCameraMode.allCases, id: \.self) { mode in
+            ForEach(FuguangMode.allCases, id: \.self) { mode in
                 let isSelected = (appCameraMode == mode)
                 Button {
                     guard appCameraMode != mode else { return }
-                    LuminaHapticsEngine.shared.playFilmRollDetent()
+                    FuguangHapticsEngine.shared.playFilmRollDetent()
                     withAnimation(.snappy(duration: 0.22)) {
                         appCameraMode = mode
                     }
@@ -308,7 +308,7 @@ extension ViewfinderScreen {
         .background(Color.black)
     }
 
-    internal func handleCameraModeChanged(_ newMode: LuminaCameraMode) {
+    internal func handleCameraModeChanged(_ newMode: FuguangMode) {
         if newMode == .aiPhotographer {
             cancelCountdown()
             activeHiddenFrame = nil

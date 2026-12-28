@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 // MARK: - Isolated 20–60Hz Motion HUD Leaf (Zero Parent ViewfinderScreen Re-Evaluations!)

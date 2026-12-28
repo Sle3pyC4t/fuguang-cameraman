@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 /// V2.4 Interactive Subject Alignment Overlay:

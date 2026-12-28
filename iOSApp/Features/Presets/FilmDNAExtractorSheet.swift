@@ -1,5 +1,5 @@
 @preconcurrency import CoreImage
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 public struct FilmDNAExtractorSheet: View {
     @ObservedObject public var settings: AppSettings
-    @ObservedObject public var persistenceStore: LuminaPersistenceStore
+    @ObservedObject public var persistenceStore: FuguangPersistenceStore
     public let deepSeekClient: DeepSeekClient
     public let samplePreviewImage: UIImage?
     public let onOpenSettings: (() -> Void)?
@@ -36,7 +36,7 @@ public struct FilmDNAExtractorSheet: View {
 
     public init(
         settings: AppSettings,
-        persistenceStore: LuminaPersistenceStore,
+        persistenceStore: FuguangPersistenceStore,
         deepSeekClient: DeepSeekClient,
         samplePreviewImage: UIImage? = nil,
         onOpenSettings: (() -> Void)? = nil,
@@ -259,7 +259,7 @@ public struct FilmDNAExtractorSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 // Header tag
                 HStack {
-                    Text("LUMINA PRIVATE FILM STOCK")
+                    Text("扶光 FUGUANG · PRIVATE FILM STOCK")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color("AccentColor"))
                     Spacer()
@@ -527,7 +527,7 @@ public struct FilmDNAExtractorSheet: View {
             thumbnailData: thumbData,
             pinnedToViewfinder: true
         )
-        LuminaHapticsEngine.shared.playFilmRollDetent()
+        FuguangHapticsEngine.shared.playFilmRollDetent()
         onLoadFilmRoll(savedPreset)
         dismiss()
     }

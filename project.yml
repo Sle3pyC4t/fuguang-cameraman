@@ -1,6 +1,6 @@
-name: LuminaCamera
+name: Fuguang
 options:
-  bundleIdPrefix: com.lumina
+  bundleIdPrefix: com.fuguang
   deploymentTarget:
     iOS: "18.0"
   xcodeVersion: "16.0"
@@ -8,7 +8,7 @@ options:
   groupSortPosition: top
 
 packages:
-  LuminaCore:
+  FuguangCore:
     path: .
 
 settings:
@@ -28,7 +28,7 @@ settings:
     CURRENT_PROJECT_VERSION: "40"
 
 targets:
-  LuminaCamera:
+  Fuguang:
     type: application
     platform: iOS
     deploymentTarget: "18.0"
@@ -38,15 +38,15 @@ targets:
           - "**/*.md"
           - "Resources/Info.plist"
     dependencies:
-      - package: LuminaCore
-        product: LuminaCore
+      - package: FuguangCore
+        product: FuguangCore
       - sdk: CoreHaptics.framework
       - sdk: CoreMotion.framework
       - sdk: DockKit.framework
     settings:
       base:
-        PRODUCT_NAME: LuminaCamera
-        PRODUCT_BUNDLE_IDENTIFIER: com.lumina.camera
+        PRODUCT_NAME: Fuguang
+        PRODUCT_BUNDLE_IDENTIFIER: com.fuguang.cameraman
         INFOPLIST_FILE: iOSApp/Resources/Info.plist
         DEVELOPMENT_ASSET_PATHS: ""
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"

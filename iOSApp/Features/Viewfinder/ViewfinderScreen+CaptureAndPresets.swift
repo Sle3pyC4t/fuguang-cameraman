@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 @preconcurrency import AVKit
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -69,7 +69,7 @@ extension ViewfinderScreen {
             isLiveCinemaLookDismissedForScene = false
             cameraEngine.animateLivePreviewRecipe(to: .identity, presetID: preset.id, intensity: 1.0, duration: 0.30)
             if wasDifferentPreset {
-                LuminaHapticsEngine.shared.playFilmRollDetent()
+                FuguangHapticsEngine.shared.playFilmRollDetent()
             }
             withAnimation(.snappy(duration: 0.2)) {
                 showFilterIntensitySlider = false
@@ -80,7 +80,7 @@ extension ViewfinderScreen {
             }
         } else {
             cameraEngine.animateLivePreviewRecipe(to: preset.recipe, presetID: preset.id, intensity: 1.0, duration: 0.28)
-            LuminaHapticsEngine.shared.playFilmRollDetent()
+            FuguangHapticsEngine.shared.playFilmRollDetent()
             withAnimation(.snappy(duration: 0.2)) {
                 showFilterIntensitySlider = false
             }

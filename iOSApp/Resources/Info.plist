@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>Lumina</string>
+	<string>扶光</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>Fuguang</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -29,17 +29,17 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Lumina 需要使用蓝牙与 Apple DockKit 连接并控制 Insta360 Flow 2 Pro 等电动云台。</string>
+	<string>扶光需要使用蓝牙与 Apple DockKit 连接并控制 Insta360 Flow 2 Pro 等电动云台。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Lumina 需要使用相机来拍照、实时预览滤镜并提供智能拍照引导。</string>
+	<string>扶光需要使用相机来拍照、实时预览滤镜并提供智能拍照引导。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Lumina 需要使用麦克风，让你按住说话就能指挥相机拍照和修图。</string>
+	<string>扶光需要使用麦克风，让你说话就能指挥私人摄影师拍照和修图。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Lumina 需要将拍好和修好的照片保存到你的系统相册。</string>
+	<string>扶光需要将拍好和修好的照片保存到你的系统相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Lumina 需要访问系统相册，用于导入照片修图并支持随时还原原图。</string>
+	<string>扶光需要访问系统相册，用于导入照片修图并支持随时还原原图。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Lumina 需要语音识别，将你的口头指令即时转换成拍照与修图操作。</string>
+	<string>扶光需要语音识别，将你的口头指令即时转换成拍照与修图操作。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

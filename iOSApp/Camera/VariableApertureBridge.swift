@@ -64,7 +64,7 @@ public enum ApertureExposureApplicationResult: Equatable, Sendable {
 ///
 /// Design guarantees:
 /// - Compiles cleanly on Xcode 16 (iOS 18 SDK) AND Xcode 26/27 (iOS 26+ SDK) from a single source file.
-/// - When compiled with `-DLUMINA_VARIABLE_APERTURE_SDK` on a Swift 6.2+ toolchain exposing native
+/// - When compiled with `-DFUGUANG_VARIABLE_APERTURE_SDK` on a Swift 6.2+ toolchain exposing native
 ///   variable-aperture headers, calls the native Swift SDK symbols directly.
 /// - Otherwise dynamically inspects Objective-C `Method` type encodings (`method_copyReturnType`,
 ///   `method_getNumberOfArguments`, `method_copyArgumentType`) BEFORE any `unsafeBitCast` IMP call,
@@ -167,7 +167,7 @@ public enum VariableApertureBridge {
         let safeDuration = clampedDuration(duration, for: activeFormat)
         let safeISO = clampedISO(iso, for: activeFormat)
 
-        #if compiler(>=6.2) && LUMINA_VARIABLE_APERTURE_SDK
+        #if compiler(>=6.2) && FUGUANG_VARIABLE_APERTURE_SDK
         return activeFormat.supportsExposureModeCustom(
             lensAperture: aperture,
             duration: safeDuration,
@@ -316,7 +316,7 @@ public enum VariableApertureBridge {
         device: AVCaptureDevice,
         format: AVCaptureDevice.Format
     ) -> Float? {
-        #if compiler(>=6.2) && LUMINA_VARIABLE_APERTURE_SDK
+        #if compiler(>=6.2) && FUGUANG_VARIABLE_APERTURE_SDK
         let value = format.minLensAperture
         return (value.isFinite && value > 0) ? value : nil
         #else
@@ -334,7 +334,7 @@ public enum VariableApertureBridge {
         device: AVCaptureDevice,
         format: AVCaptureDevice.Format
     ) -> Float? {
-        #if compiler(>=6.2) && LUMINA_VARIABLE_APERTURE_SDK
+        #if compiler(>=6.2) && FUGUANG_VARIABLE_APERTURE_SDK
         let value = format.maxLensAperture
         return (value.isFinite && value > 0) ? value : nil
         #else
@@ -386,7 +386,7 @@ public enum VariableApertureBridge {
     }
 
     private static func hasVerifiedSetCustomApertureMethod(on device: AVCaptureDevice) -> Bool {
-        #if compiler(>=6.2) && LUMINA_VARIABLE_APERTURE_SDK
+        #if compiler(>=6.2) && FUGUANG_VARIABLE_APERTURE_SDK
         return true
         #else
         for selector in setCustomApertureSelectors {
@@ -413,7 +413,7 @@ public enum VariableApertureBridge {
         iso: Float,
         completionHandler: ((CMTime) -> Void)?
     ) -> Bool {
-        #if compiler(>=6.2) && LUMINA_VARIABLE_APERTURE_SDK
+        #if compiler(>=6.2) && FUGUANG_VARIABLE_APERTURE_SDK
         device.setExposureModeCustom(
             lensAperture: aperture,
             duration: duration,

@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif
@@ -83,7 +83,7 @@ public enum CaptureAspectRatio: String, CaseIterable, Identifiable, Equatable, S
 
     public var id: String { rawValue }
 
-    /// Canonical `LuminaCore.AspectRatioPreset` associated with this capture framing mode.
+    /// Canonical `FuguangCore.AspectRatioPreset` associated with this capture framing mode.
     public var aspectRatioPreset: AspectRatioPreset {
         switch self {
         case .ratio4x3: return .original
@@ -105,7 +105,7 @@ public enum CaptureAspectRatio: String, CaseIterable, Identifiable, Equatable, S
         }
     }
 
-    /// Maps a `LuminaCore.AspectRatioPreset` (e.g. from `HiddenFrameSuggestion`) to the closest live
+    /// Maps a `FuguangCore.AspectRatioPreset` (e.g. from `HiddenFrameSuggestion`) to the closest live
     /// viewfinder capture aspect ratio.
     public static func from(preset: AspectRatioPreset) -> CaptureAspectRatio {
         switch preset {

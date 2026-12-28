@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
-import LuminaCore
+import FuguangCore
 
 /// Coordinates iPhone 16 & iPhone 18 Pro hardware Camera Control (`AVCaptureControl`) bindings
 /// directly against `AVCaptureSession`.
@@ -286,7 +286,7 @@ public final class CameraControlManager: NSObject, @unchecked Sendable {
             symbolName: "camera.aperture",
             localizedIndexTitles: titles
         )
-        picker.accessibilityIdentifier = "lumina.cameraControl.aperture"
+        picker.accessibilityIdentifier = "fuguang.cameraControl.aperture"
 
         let initialIndex = nearestStopIndex(to: currentAperture, in: stops)
         if initialIndex >= 0 && initialIndex < picker.numberOfIndexes {
@@ -298,7 +298,7 @@ public final class CameraControlManager: NSObject, @unchecked Sendable {
             guard capturedStops.indices.contains(selectedIndex) else { return }
             let stop = capturedStops[selectedIndex]
             Task { @MainActor in
-                LuminaHapticsEngine.shared.playApertureBladeClick()
+                FuguangHapticsEngine.shared.playApertureBladeClick()
             }
             self?.onApertureStopSelected?(stop)
         }
@@ -318,7 +318,7 @@ public final class CameraControlManager: NSObject, @unchecked Sendable {
             symbolName: "camera.filters",
             localizedIndexTitles: titles
         )
-        picker.accessibilityIdentifier = "lumina.cameraControl.presets"
+        picker.accessibilityIdentifier = "fuguang.cameraControl.presets"
 
         let initialIndex: Int
         if let targetID = selectedPresetID,
@@ -335,7 +335,7 @@ public final class CameraControlManager: NSObject, @unchecked Sendable {
         picker.setActionQueue(actionQueue) { [weak self] selectedIndex in
             guard capturedPresets.indices.contains(selectedIndex) else { return }
             Task { @MainActor in
-                LuminaHapticsEngine.shared.playZoomGearTick()
+                FuguangHapticsEngine.shared.playZoomGearTick()
             }
             self?.onPresetSelected?(capturedPresets[selectedIndex])
         }

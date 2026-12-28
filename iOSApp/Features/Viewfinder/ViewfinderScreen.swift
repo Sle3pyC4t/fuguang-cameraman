@@ -1,12 +1,12 @@
 @preconcurrency import AVFoundation
 @preconcurrency import AVKit
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
 
-/// V2.3 Zero-Lag Lumina Viewfinder — Apple Native Camera Architecture:
+/// V2.3 Zero-Lag 扶光 (Fuguang) Viewfinder — Apple Native Camera Architecture:
 ///
 /// - **Zero 65Hz Root Storm**: Holds `motionTracker` as a plain non-observed `let` reference so
 ///   20–60Hz gyro updates NEVER re-evaluate `ViewfinderScreen.body` (only isolated HUD leaves & ~0Hz
@@ -31,14 +31,14 @@ public struct ViewfinderScreen: View {
     // 0Hz-idle gravity orientation model (publishes ONLY on discrete 90° physical turns!)
     @ObservedObject public var orientationModel: DeviceOrientationModel
     @ObservedObject public var settings: AppSettings
-    @ObservedObject public var persistenceStore: LuminaPersistenceStore
+    @ObservedObject public var persistenceStore: FuguangPersistenceStore
     @ObservedObject public var speechRecognizer: SpeechCommandRecognizer
     @ObservedObject public var updateChecker: AppUpdateChecker
     public let deepSeekClient: DeepSeekClient
     public let directorCoordinator: DirectorRequestCoordinator
     public let photoExporter: PhotoExportActor
 
-    public enum LuminaCameraMode: String, CaseIterable {
+    public enum FuguangMode: String, CaseIterable {
         case freeShoot = "自由拍"
         case aiPhotographer = "AI 摄影师"
     }
@@ -113,7 +113,7 @@ public struct ViewfinderScreen: View {
     @State internal var cinemaWhisperText: String?
     @State internal var cinemaWhisperTask: Task<Void, Never>?
     @State internal var activeHiddenFrame: HiddenFrameSuggestion?
-    @State internal var appCameraMode: LuminaCameraMode = .freeShoot
+    @State internal var appCameraMode: FuguangMode = .freeShoot
     @State internal var dismissedDockKitPrompt: Bool = false
 
     internal enum ActiveFullScreenCover: Identifiable {
@@ -215,7 +215,7 @@ public struct ViewfinderScreen: View {
         dockKitController: DockKitGimbalController? = nil,
         agentViewModel: AgentStudioViewModel? = nil,
         settings: AppSettings,
-        persistenceStore: LuminaPersistenceStore,
+        persistenceStore: FuguangPersistenceStore,
         speechRecognizer: SpeechCommandRecognizer,
         updateChecker: AppUpdateChecker = AppUpdateChecker(),
         deepSeekClient: DeepSeekClient,
@@ -229,7 +229,7 @@ public struct ViewfinderScreen: View {
         self.agentViewModel = agentViewModel ?? AgentStudioViewModel(
             cameraEngine: cameraEngine,
             dockKit: resolvedDockKit,
-            voiceDirector: LuminaVoiceDirector(speechRecognizer: speechRecognizer),
+            voiceDirector: FuguangVoiceDirector(speechRecognizer: speechRecognizer),
             motionTracker: motionTracker,
             settings: settings,
             deepSeekClient: deepSeekClient,
@@ -258,7 +258,7 @@ public struct ViewfinderScreen: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("照片已拍摄但无法写入系统相册，请在「设置 → Lumina → 照片」中允许访问。")
+                Text("照片已拍摄但无法写入系统相册，请在「设置 → 扶光 → 照片」中允许访问。")
             }
             .alert("需要麦克风与语音权限", isPresented: $showMicPermissionAlert) {
                 Button("去系统设置") {
@@ -268,7 +268,7 @@ public struct ViewfinderScreen: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("请在「设置 → Lumina」中开启麦克风和语音识别权限，即可按住说话指挥相机。")
+                Text("请在「设置 → 扶光」中开启麦克风和语音识别权限，即可按住说话指挥相机。")
             }
             .sheet(item: $activeSheet, onDismiss: {
                 promotePendingSheetIfNeeded()
@@ -447,7 +447,7 @@ public struct ViewfinderScreen: View {
 
             motionTracker.attach(cameraEngine: cameraEngine)
             motionTracker.hapticsEnabled = settings.enableHaptics
-            LuminaHapticsEngine.shared.isEnabled = settings.enableHaptics
+            FuguangHapticsEngine.shared.isEnabled = settings.enableHaptics
             motionTracker.isFrontCamera = (cameraEngine.cameraPosition == .front)
             motionTracker.isAutoSteadyEnabled = shouldAutoSteadyRun
             motionTracker.setAutoSteadyPaused(isSubjectInteractionActive)
@@ -590,7 +590,7 @@ public struct ViewfinderScreen: View {
             }
             .onChange(of: settings.enableHaptics) { _, enabled in
                 motionTracker.hapticsEnabled = enabled
-                LuminaHapticsEngine.shared.isEnabled = enabled
+                FuguangHapticsEngine.shared.isEnabled = enabled
             }
             .onChange(of: settings.hasAPIKey) { _, hasKey in
                 if hasKey {

@@ -1,4 +1,4 @@
-import LuminaCore
+import FuguangCore
 import SwiftUI
 
 /// V2.4 Visible AI Thinking + Subject Alignment + Zero-Lag Gravity-Rotated HUD Overlay:

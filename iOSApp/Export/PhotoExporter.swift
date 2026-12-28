@@ -1,7 +1,7 @@
 @preconcurrency import CoreImage
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import Photos
 @preconcurrency import UIKit
 import UniformTypeIdentifiers
@@ -121,8 +121,13 @@ public actor PhotoExportActor {
 
     public static let shared = PhotoExportActor()
 
-    /// Unique PhotoKit adjustment data format identifier for Lumina ColorRecipe payloads.
-    public static let adjustmentFormatIdentifier = "com.lumina.aicamera.color-recipe"
+    /// Unique PhotoKit adjustment data format identifier for 扶光 ColorRecipe payloads.
+    public static let adjustmentFormatIdentifier = "com.fuguang.cameraman.color-recipe"
+    /// Read-only list accepting current 扶光 edits plus legacy pre-rebrand edits for lossless compatibility.
+    public static let readableAdjustmentFormatIdentifiers: [String] = [
+        "com.fuguang.cameraman.color-recipe",
+        "com.lumina.aicamera.color-recipe"
+    ]
     /// Schema version stored in `PHAdjustmentData.formatVersion`.
     public static let adjustmentFormatVersion = "1.0"
 
@@ -168,7 +173,7 @@ public actor PhotoExportActor {
         isRAW: Bool,
         uniformTypeIdentifier: String? = nil
     ) async throws -> String {
-        try await withBackgroundExportTask(name: "com.lumina.export.saveOriginal") {
+        try await withBackgroundExportTask(name: "com.fuguang.cameraman.export.saveOriginal") {
             try await ensurePhotoLibraryAuthorization()
 
             let resolvedUTI: String
@@ -212,7 +217,7 @@ public actor PhotoExportActor {
         virtualApertureBlurRadius: Double = 0.0,
         compressionQuality: Double = 0.95
     ) async throws -> PhotoExportResult {
-        try await withBackgroundExportTask(name: "com.lumina.export.nonDestructiveEdit") {
+        try await withBackgroundExportTask(name: "com.fuguang.cameraman.export.nonDestructiveEdit") {
             try await ensurePhotoLibraryAuthorization()
 
             let asset = try fetchAsset(localIdentifier: localIdentifier)
@@ -286,7 +291,7 @@ public actor PhotoExportActor {
         _ photo: CapturedPhoto,
         overrideRecipe: ColorRecipe? = nil
     ) async throws -> PhotoExportResult {
-        try await withBackgroundExportTask(name: "com.lumina.export.saveCapturedPhoto") {
+        try await withBackgroundExportTask(name: "com.fuguang.cameraman.export.saveCapturedPhoto") {
             let targetRecipe = (overrideRecipe ?? photo.appliedRecipe).clamped()
             let localID = try await saveOriginalPhoto(
                 imageData: photo.imageData,
@@ -328,7 +333,7 @@ public actor PhotoExportActor {
         format: GradingExportFormat = .heic,
         compressionQuality: Double = 0.94
     ) async throws -> PhotoExportResult {
-        try await withBackgroundExportTask(name: "com.lumina.export.saveAsNewCopy") {
+        try await withBackgroundExportTask(name: "com.fuguang.cameraman.export.saveAsNewCopy") {
             try await ensurePhotoLibraryAuthorization()
 
             let sanitizedRecipe = recipe.clamped()
@@ -370,7 +375,7 @@ public actor PhotoExportActor {
 
     // MARK: - 5. Read Saved Recipe & Revert to Original
 
-    /// Loads original source bytes and any Lumina `ColorRecipe` stored in `PHAdjustmentData`
+    /// Loads original source bytes and any 扶光 `ColorRecipe` stored in `PHAdjustmentData`
     /// from an existing `PHAsset`.
     public func loadAssetForDarkroom(localIdentifier: String) async throws -> LoadedPhotoAsset {
         try await ensurePhotoLibraryAuthorization()
@@ -390,7 +395,7 @@ public actor PhotoExportActor {
 
         var decodedRecipe: ColorRecipe?
         if let adjustmentData = editingInput.adjustmentData,
-           adjustmentData.formatIdentifier == Self.adjustmentFormatIdentifier {
+           Self.readableAdjustmentFormatIdentifiers.contains(adjustmentData.formatIdentifier) {
             decodedRecipe = try? jsonDecoder.decode(ColorRecipe.self, from: adjustmentData.data).clamped()
         }
 
@@ -608,7 +613,7 @@ public actor PhotoExportActor {
             let options = PHContentEditingInputRequestOptions()
             options.isNetworkAccessAllowed = true
             options.canHandleAdjustmentData = { adjustmentData in
-                adjustmentData.formatIdentifier == Self.adjustmentFormatIdentifier
+                Self.readableAdjustmentFormatIdentifiers.contains(adjustmentData.formatIdentifier)
                     && adjustmentData.formatVersion == Self.adjustmentFormatVersion
             }
 

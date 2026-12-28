@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import LuminaCore
+import FuguangCore
 import MetalKit
 import SwiftUI
 import UIKit

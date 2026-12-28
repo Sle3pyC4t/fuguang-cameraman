@@ -2,35 +2,35 @@
 import PackageDescription
 
 let package = Package(
-    name: "LuminaCamera",
+    name: "FuguangCore",
     platforms: [
         .macOS(.v14),
         .iOS("18.0")
     ],
     products: [
         .library(
-            name: "LuminaCore",
-            targets: ["LuminaCore"]
+            name: "FuguangCore",
+            targets: ["FuguangCore"]
         ),
         .executable(
-            name: "LuminaTestRunner",
-            targets: ["LuminaTestRunner"]
+            name: "FuguangTestRunner",
+            targets: ["FuguangTestRunner"]
         )
     ],
     targets: [
         .target(
-            name: "LuminaCore",
-            path: "Sources/LuminaCore"
+            name: "FuguangCore",
+            path: "Sources/FuguangCore"
         ),
         .executableTarget(
-            name: "LuminaTestRunner",
-            dependencies: ["LuminaCore"],
-            path: "Sources/LuminaTestRunner"
+            name: "FuguangTestRunner",
+            dependencies: ["FuguangCore"],
+            path: "Sources/FuguangTestRunner"
         ),
         .testTarget(
-            name: "LuminaCoreTests",
-            dependencies: ["LuminaCore"],
-            path: "Tests/LuminaCoreTests"
+            name: "FuguangCoreTests",
+            dependencies: ["FuguangCore"],
+            path: "Tests/FuguangCoreTests"
         )
     ]
 )

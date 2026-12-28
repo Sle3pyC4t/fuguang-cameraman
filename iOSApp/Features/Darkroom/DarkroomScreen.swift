@@ -1,6 +1,6 @@
 @preconcurrency import CoreImage
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit
@@ -114,7 +114,7 @@ public struct DarkroomScreen: View {
     public let deepSeekClient: DeepSeekClient
     public let photoExporter: PhotoExportActor
     @ObservedObject public var speechRecognizer: SpeechCommandRecognizer
-    @ObservedObject public var persistenceStore: LuminaPersistenceStore
+    @ObservedObject public var persistenceStore: FuguangPersistenceStore
     public let burstFrames: [CapturedPhoto]
     public let onOpenBurstPicker: (() -> Void)?
     public let onReplacePhoto: ((DarkroomSessionInput) -> Void)?
@@ -183,7 +183,7 @@ public struct DarkroomScreen: View {
         deepSeekClient: DeepSeekClient,
         photoExporter: PhotoExportActor = .shared,
         speechRecognizer: SpeechCommandRecognizer,
-        persistenceStore: LuminaPersistenceStore,
+        persistenceStore: FuguangPersistenceStore,
         burstFrames: [CapturedPhoto] = [],
         onOpenBurstPicker: (() -> Void)? = nil,
         onReplacePhoto: ((DarkroomSessionInput) -> Void)? = nil
@@ -395,7 +395,7 @@ public struct DarkroomScreen: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("请在系统「设置 → Lumina → 照片」中允许读写相册，再点保存。")
+                Text("请在系统「设置 → 扶光 → 照片」中允许读写相册，再点保存。")
             }
             .alert("需要麦克风与语音权限", isPresented: $showMicPermissionAlert) {
                 Button("去系统设置") {
@@ -405,7 +405,7 @@ public struct DarkroomScreen: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("请在系统「设置 → Lumina」中开启麦克风和语音识别权限。")
+                Text("请在系统「设置 → 扶光」中开启麦克风和语音识别权限。")
             }
             .task(id: input.id) {
                 async let attachTask: Void = attachPendingAssetLocalIDIfNeeded()

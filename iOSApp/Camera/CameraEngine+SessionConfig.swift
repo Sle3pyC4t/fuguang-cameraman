@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif

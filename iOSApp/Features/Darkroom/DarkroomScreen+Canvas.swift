@@ -1,6 +1,6 @@
 @preconcurrency import CoreImage
 import ImageIO
-import LuminaCore
+import FuguangCore
 @preconcurrency import PhotosUI
 import SwiftUI
 @preconcurrency import UIKit

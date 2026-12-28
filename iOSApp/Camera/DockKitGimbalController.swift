@@ -1,7 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
-import LuminaCore
+import FuguangCore
 #if canImport(DockKit) && canImport(Spatial)
 import DockKit
 import Spatial
@@ -143,7 +143,7 @@ public final class DockKitGimbalController: ObservableObject {
 
     // MARK: - Actuator Mode Snapshot
 
-    /// Builds the canonical `LuminaCore.ActuatorMode` reflecting Flow 2 Pro vs stationary prop vs handheld.
+    /// Builds the canonical `FuguangCore.ActuatorMode` reflecting Flow 2 Pro vs stationary prop vs handheld.
     public func currentActuatorMode(
         isStationaryProp: Bool = false,
         fallbackOrientationDeg: Double = 0.0

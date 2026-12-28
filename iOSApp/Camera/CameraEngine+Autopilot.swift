@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 @preconcurrency import CoreVideo
 import Foundation
 import ImageIO
-import LuminaCore
+import FuguangCore
 #if canImport(UIKit)
 @preconcurrency import UIKit
 #endif
@@ -71,12 +71,12 @@ extension CameraEngine {
         if plan.usesPhysicalVariableAperture {
             cameraControlManager.syncSelectedAperture(plan.resolvedPhysicalAperture)
             if abs(plan.resolvedPhysicalAperture - previousTelemetry.aperture) > 0.05 {
-                LuminaHapticsEngine.shared.playApertureBladeClick()
+                FuguangHapticsEngine.shared.playApertureBladeClick()
             }
         }
         if let targetZoom = plan.zoomFactor,
            abs(targetZoom - previousTelemetry.zoomFactor) > 0.25 {
-            LuminaHapticsEngine.shared.playZoomRampCadence(steps: 4)
+            FuguangHapticsEngine.shared.playZoomRampCadence(steps: 4)
         }
 
         // Pulse changed pro parameters in warm Leica amber for 1.2s on the Cinema Autopilot Dashboard!

@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreImage
 import CoreVideo
 import Foundation
-import LuminaCore
+import FuguangCore
 import Metal
 import MetalKit
 import SwiftUI
