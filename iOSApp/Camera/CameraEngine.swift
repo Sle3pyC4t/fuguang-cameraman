@@ -721,6 +721,8 @@ public final class CameraEngine: NSObject, ObservableObject {
     private nonisolated(unsafe) var shouldRunLiveMasks: Bool = false
     private nonisolated(unsafe) var isAppActiveForAnalysis: Bool = true
     private nonisolated(unsafe) var isAnalysisSuspendedFlag: Bool = false
+    private nonisolated(unsafe) var isStudioThermalProfileActive: Bool = false
+    private nonisolated(unsafe) var studioTargetFPS: Int = 60
 
     /// Smooth 4Hz UI publish throttle matching SwiftUI `.numericText()` cadence (prevents digit overlap smear).
     private nonisolated static let telemetryPublishIntervalSeconds: TimeInterval = 0.25
@@ -934,6 +936,97 @@ public final class CameraEngine: NSObject, ObservableObject {
             self.cachedAEAFUserLocked = false
             self.reconfigureDeviceOnSessionQueue(position: target)
         }
+    }
+
+    /// Switches camera to an explicit position (`.front` or `.back`) and awaits hardware
+    /// reconfiguration on `sessionQueue`. No-op when already on `position`.
+    public func switchCamera(to position: AVCaptureDevice.Position) async {
+        guard position == .front || position == .back else { return }
+        guard cameraPosition != position else { return }
+        _ = await setRearTorchLevel(0.0)
+        cameraPosition = position
+        isAEAFUserLocked = false
+        previewRenderer.updateMirrored(position == .front)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async { [weak self] in
+                guard let self = self else {
+                    continuation.resume()
+                    return
+                }
+                self.cachedCameraPosition = position
+                self.cachedAEAFUserLocked = false
+                self.reconfigureDeviceOnSessionQueue(position: position)
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Configures V4.0 Agent Studio thermal & power cadence (`30` normal Studio, `15` Blind Rear 48MP
+    /// or `.serious` thermal, `60` to exit Studio and restore full Viewfinder cadence).
+    public func setStudioPowerProfile(fps: Int) {
+        let requested = min(max(fps, 15), 60)
+        let enteringStudio = (requested < 60)
+        let effectiveFPS: Int
+        if enteringStudio && thermalDegradationLevel >= .moderate {
+            effectiveFPS = min(requested, 15)
+        } else {
+            effectiveFPS = requested
+        }
+
+        analysisLock.lock()
+        isStudioThermalProfileActive = enteringStudio
+        studioTargetFPS = effectiveFPS
+        analysisLock.unlock()
+
+        previewRenderer.updateTargetFPS(effectiveFPS)
+        updateLiveMaskDemand()
+    }
+
+    /// Sets the rear LED Torch to a safe low fill-light level (`0.0` = off, `0.05...0.75` = on).
+    /// Automatically returns `false` when the front camera is active or torch hardware is unavailable.
+    @discardableResult
+    public func setRearTorchLevel(_ level: Float) async -> Bool {
+        let clampedLevel = level.isFinite ? min(max(level, 0.0), 0.75) : 0.0
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            sessionQueue.async { [weak self] in
+                guard let self = self,
+                      let device = self.activeDevice,
+                      self.cachedCameraPosition == .back,
+                      device.hasTorch else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                do {
+                    try device.lockForConfiguration()
+                    defer { device.unlockForConfiguration() }
+                    if clampedLevel <= 0.01 {
+                        if device.torchMode != .off {
+                            device.torchMode = .off
+                        }
+                        continuation.resume(returning: true)
+                    } else if device.isTorchAvailable {
+                        let safeLevel = max(clampedLevel, 0.05)
+                        try device.setTorchModeOn(level: safeLevel)
+                        continuation.resume(returning: true)
+                    } else {
+                        continuation.resume(returning: false)
+                    }
+                } catch {
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    /// Emits a brief low-level rear LED Torch visual beacon pulse (used for Blind Rear 48MP countdowns)
+    /// and guarantees the Torch is turned OFF afterwards.
+    public func flashRearTorchPulse(durationMs: Int = 55, level: Float = 0.35) async {
+        let turnedOn = await setRearTorchLevel(level)
+        guard turnedOn else { return }
+        let safeMs = UInt64(min(max(durationMs, 25), 250))
+        try? await Task.sleep(nanoseconds: safeMs * 1_000_000)
+        _ = await setRearTorchLevel(0.0)
     }
 
     /// Updates physical gravity orientation (`portrait` / `landscapeLeft` / `landscapeRight`) with ZERO
@@ -3068,8 +3161,13 @@ public final class CameraEngine: NSObject, ObservableObject {
 
         analysisLock.lock()
         currentThermalTier = tier
+        let studioActive = isStudioThermalProfileActive
+        let currentStudioFPS = studioTargetFPS
         analysisLock.unlock()
 
+        if studioActive && tier >= .moderate {
+            previewRenderer.updateTargetFPS(min(currentStudioFPS, 15))
+        }
         previewRenderer.updateGradingSuspended(isPreviewGradingSuspended)
         previewRenderer.updateVirtualApertureBlurRadius(tier >= .moderate ? 0.0 : virtualApertureBlurRadius)
         if tier >= .moderate {
@@ -3181,12 +3279,13 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         latestFrameStore.store(pixelBuffer)
         previewRenderer.enqueueFrame(pixelBuffer)
 
-        // 2. Throttled 5fps (2fps under moderate thermal load, disabled under severe/background/suspended) Histogram + Vision masks (#112 P0-B).
+        // 2. Throttled 5fps (2fps in V4.0 Studio mode or under moderate thermal load, disabled under severe/background/suspended) Histogram + Vision masks (#112 P0-B).
         let now = ProcessInfo.processInfo.systemUptime
         analysisLock.lock()
         let tier = currentThermalTier
-        let minInterval: TimeInterval = (tier == .none) ? 0.20 : 0.50
-        let runMasks = shouldRunLiveMasks && (tier == .none)
+        let studioMode = isStudioThermalProfileActive
+        let minInterval: TimeInterval = (tier == .none && !studioMode) ? 0.20 : 0.50
+        let runMasks = shouldRunLiveMasks && (tier == .none) && !studioMode
         let shouldDispatch = isAppActiveForAnalysis
             && !isAnalysisSuspendedFlag
             && (tier < .severe)

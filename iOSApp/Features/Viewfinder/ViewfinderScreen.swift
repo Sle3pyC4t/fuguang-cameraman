@@ -24,8 +24,10 @@ public struct ViewfinderScreen: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @ObservedObject public var cameraEngine: CameraEngine
-    // Plain non-observed reference — eliminates 65Hz root SwiftUI re-evaluation storm!
+    // Plain non-observed references — eliminate 65Hz motion & Agent studio root re-evaluation storms!
     public let motionTracker: MotionGuidanceTracker
+    public let dockKitController: DockKitGimbalController
+    public let agentViewModel: AgentStudioViewModel
     // 0Hz-idle gravity orientation model (publishes ONLY on discrete 90° physical turns!)
     @ObservedObject public var orientationModel: DeviceOrientationModel
     @ObservedObject public var settings: AppSettings
@@ -35,6 +37,11 @@ public struct ViewfinderScreen: View {
     public let deepSeekClient: DeepSeekClient
     public let directorCoordinator: DirectorRequestCoordinator
     public let photoExporter: PhotoExportActor
+
+    public enum LuminaCameraMode: String, CaseIterable {
+        case freeShoot = "自由拍"
+        case aiPhotographer = "AI 摄影师"
+    }
 
     private enum SelfTimerDuration: Int, CaseIterable {
         case off = 0
@@ -106,6 +113,8 @@ public struct ViewfinderScreen: View {
     @State private var cinemaWhisperText: String?
     @State private var cinemaWhisperTask: Task<Void, Never>?
     @State private var activeHiddenFrame: HiddenFrameSuggestion?
+    @State private var appCameraMode: LuminaCameraMode = .freeShoot
+    @State private var dismissedDockKitPrompt: Bool = false
 
     private enum ActiveFullScreenCover: Identifiable {
         case darkroom(DarkroomSessionInput)
@@ -168,7 +177,8 @@ public struct ViewfinderScreen: View {
     }
 
     private var shouldAutoSteadyRun: Bool {
-        settings.isAutoGuidanceEnabled
+        appCameraMode == .freeShoot
+            && settings.isAutoGuidanceEnabled
             && settings.hasAPIKey
             && scenePhase == .active
             && activeCover == nil
@@ -202,6 +212,8 @@ public struct ViewfinderScreen: View {
     public init(
         cameraEngine: CameraEngine,
         motionTracker: MotionGuidanceTracker,
+        dockKitController: DockKitGimbalController? = nil,
+        agentViewModel: AgentStudioViewModel? = nil,
         settings: AppSettings,
         persistenceStore: LuminaPersistenceStore,
         speechRecognizer: SpeechCommandRecognizer,
@@ -212,6 +224,18 @@ public struct ViewfinderScreen: View {
     ) {
         self.cameraEngine = cameraEngine
         self.motionTracker = motionTracker
+        let resolvedDockKit = dockKitController ?? DockKitGimbalController()
+        self.dockKitController = resolvedDockKit
+        self.agentViewModel = agentViewModel ?? AgentStudioViewModel(
+            cameraEngine: cameraEngine,
+            dockKit: resolvedDockKit,
+            voiceDirector: LuminaVoiceDirector(speechRecognizer: speechRecognizer),
+            motionTracker: motionTracker,
+            settings: settings,
+            deepSeekClient: deepSeekClient,
+            photoExporter: photoExporter,
+            persistenceStore: persistenceStore
+        )
         self.orientationModel = motionTracker.orientationModel
         self.settings = settings
         self.persistenceStore = persistenceStore
@@ -379,9 +403,9 @@ public struct ViewfinderScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // ONE lean Portrait VStack — MTKView NEVER rebuilds or resizes on physical rotation!
+            // ONE lean Portrait VStack — MTKView NEVER rebuilds or resizes on physical rotation OR V4.0 mode switch!
             VStack(spacing: 0) {
-                if !cameraEngine.isCameraControlsFullscreen {
+                if appCameraMode == .freeShoot && !cameraEngine.isCameraControlsFullscreen {
                     topBar
                 }
 
@@ -390,7 +414,10 @@ public struct ViewfinderScreen: View {
                     .padding(.horizontal, 4)
 
                 if !cameraEngine.isCameraControlsFullscreen {
-                    bottomControlDeck
+                    if appCameraMode == .freeShoot {
+                        bottomControlDeck
+                    }
+                    cameraModeSwitchStrip
                 }
             }
 
@@ -406,7 +433,11 @@ public struct ViewfinderScreen: View {
         .preferredColorScheme(.dark)
         .onCameraCaptureEvent(isEnabled: isCameraCaptureReady) { event in
             guard event.phase == .ended else { return }
-            triggerSingleCapture()
+            if appCameraMode == .aiPhotographer {
+                Task { await agentViewModel.togglePauseResume() }
+            } else {
+                triggerSingleCapture()
+            }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = shouldKeepScreenAwake
@@ -481,6 +512,9 @@ public struct ViewfinderScreen: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            if appCameraMode == .aiPhotographer && (phase != .active || activeCover == nil) {
+                Task { await agentViewModel.handleScenePhaseChanged(phase) }
+            }
             if phase == .active {
                 cameraEngine.ensureSessionActive()
                 if activeCover == nil {
@@ -495,6 +529,9 @@ public struct ViewfinderScreen: View {
                 motionTracker.clearGuidance()
                 motionTracker.stop()
             }
+        }
+        .onChange(of: appCameraMode) { _, newMode in
+            handleCameraModeChanged(newMode)
         }
     }
 
@@ -513,10 +550,16 @@ public struct ViewfinderScreen: View {
                     motionTracker.clearGuidance()
                     cameraEngine.pauseForOverlay()
                     motionTracker.stop()
+                    if appCameraMode == .aiPhotographer {
+                        Task { await agentViewModel.handleScenePhaseChanged(.inactive) }
+                    }
                 } else {
                     cameraEngine.resumeFromOverlay()
                     if scenePhase == .active {
                         motionTracker.start()
+                        if appCameraMode == .aiPhotographer {
+                            Task { await agentViewModel.handleScenePhaseChanged(.active) }
+                        }
                     }
                 }
             }
@@ -861,6 +904,10 @@ public struct ViewfinderScreen: View {
                     contentMode: .aspectFill,
                     isPaused: isPreviewPaused,
                     onTapToFocus: { normalizedImagePoint in
+                        if appCameraMode == .aiPhotographer {
+                            agentViewModel.noteUserInteraction()
+                            return
+                        }
                         if !pendingCandidates.isEmpty {
                             clearSubjectAlignmentState()
                             motionTracker.dismissGuidanceByUser()
@@ -877,6 +924,12 @@ public struct ViewfinderScreen: View {
                         showFocusReticle(at: mappedRect.origin, locked: false)
                     },
                     onLongPressLockAEAF: { normalizedImagePoint in
+                        if appCameraMode == .aiPhotographer {
+                            // MetalPreviewView.init(cameraEngine:) already invoked lockAEAF — immediately release
+                            // so Studio mode never gets trapped with hidden AE/AF lock!
+                            cameraEngine.unlockAEAF()
+                            return
+                        }
                         // MetalPreviewView.init(cameraEngine:) already invoked cameraEngine.lockAEAF(atNormalizedPoint:)
                         if settings.enableHaptics {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -889,6 +942,9 @@ public struct ViewfinderScreen: View {
                         showFocusReticle(at: mappedRect.origin, locked: true)
                     },
                     onVerticalExposureDrag: { normalizedDeltaY in
+                        if appCameraMode == .aiPhotographer {
+                            return
+                        }
                         if !isAdjustingExposureDrag {
                             interactiveExposureBias = cameraEngine.telemetry.evBias
                             isAdjustingExposureDrag = true
@@ -932,111 +988,146 @@ public struct ViewfinderScreen: View {
                     .opacity(shutterFlashOpacity)
                     .allowsHitTesting(false)
 
-                // V2.4 Gravity-Rotated HUD Overlay (Prominent AI Thinking Pill + Breathing Glow + Subject Badge + Disambiguation Strip!)
-                if !cameraEngine.isCameraControlsFullscreen {
-                    DirectorHUDOverlay(
-                        motionTracker: motionTracker,
+                // V4.0 In-Place AI Photographer Studio Overlay OR V3.0 Free-Shoot HUDs (ZERO session teardown!)
+                if appCameraMode == .aiPhotographer {
+                    AgentStudioView(
+                        viewModel: agentViewModel,
                         orientationModel: orientationModel,
-                        telemetry: cameraEngine.telemetry,
-                        activeHardwarePlan: cameraEngine.lastSolvedPlan,
-                        recentlyAIAdjustedFields: cameraEngine.recentlyAIAdjustedFields,
-                        isHardwareLockedByAI: cameraEngine.isHardwareLockedByAI,
-                        isAnalyzing: isAnalyzingDirector,
-                        isSlowNetworkAnalyzing: isSlowNetworkAnalyzing,
-                        isAEAFUserLocked: cameraEngine.isAEAFUserLocked,
-                        countdownRemaining: countdownRemaining,
-                        thermalWarning: thermalBannerText,
-                        isProMode: settings.isProMode,
-                        hideCenterGuidance: showVoiceCommandOverlay,
-                        activeSubjectLabel: activeSubjectLabel,
-                        hasLockedSubjectSelection: lockedSubject != nil,
-                        pendingCandidates: pendingCandidates,
-                        isSubjectSelectionMode: isSubjectSelectionMode,
-                        isCinemaLookActive: activeCinemaLook != nil && isUserOnNeutralOrCinemaLook,
-                        cinemaLookCaption: activeCinemaLook.map { cleanCinemaPillTitle(for: $0) },
-                        cinemaWhisperText: cinemaWhisperText,
-                        activeOpticalIntent: activeOpticalIntent,
-                        onDismissGuidance: {
-                            cancelVerificationAndResetRound()
-                            cancelInFlightDirectorAnalysis()
-                            motionTracker.dismissGuidanceByUser()
+                        onOpenSettings: {
+                            presentModalSheet(.settings)
                         },
-                        onCancelAnalyzing: {
-                            cancelInFlightDirectorAnalysis()
-                            if lockedSubject != nil && activeSubjectLabel == nil {
-                                clearSubjectAlignmentState()
-                            }
-                        },
-                        onUnlockAEAF: {
-                            cameraEngine.unlockAEAF()
-                            focusReticlePoint = nil
-                            isAdjustingExposureDrag = false
-                        },
-                        onCancelCountdown: {
-                            cancelCountdown()
-                        },
-                        onClearLockedSubject: {
-                            clearSubjectAlignmentState()
-                            cancelVerificationAndResetRound()
-                            cancelInFlightDirectorAnalysis(resetSession: true)
-                            motionTracker.dismissGuidanceByUser()
-                        },
-                        onDismissCandidates: {
-                            clearSubjectAlignmentState()
-                            cancelVerificationAndResetRound()
-                            cancelInFlightDirectorAnalysis()
-                            motionTracker.dismissGuidanceByUser()
-                        },
-                        onSelectCandidate: { candidate in
-                            handleCandidateSelected(candidate)
-                        },
-                        onEnterLassoMode: {
-                            enterSubjectSelectionMode()
-                        },
-                        onResetCinemaLook: {
-                            resetLiveCinemaLookIfActive(markDismissedForScene: true)
-                        },
-                        onTapTelemetryBar: {
-                            if settings.isProMode {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    showProApertureStrip.toggle()
+                        onOpenDarkroomShot: { shot in
+                            Task {
+                                if let darkroomInput = await agentViewModel.makeDarkroomInput(for: shot) {
+                                    presentFullScreenCover(.darkroom(darkroomInput))
                                 }
                             }
                         }
                     )
-                }
+                } else {
+                    // V2.4/V3.0 Gravity-Rotated HUD Overlay (Prominent AI Thinking Pill + Breathing Glow + Subject Badge + Disambiguation Strip!)
+                    if !cameraEngine.isCameraControlsFullscreen {
+                        DirectorHUDOverlay(
+                            motionTracker: motionTracker,
+                            orientationModel: orientationModel,
+                            telemetry: cameraEngine.telemetry,
+                            activeHardwarePlan: cameraEngine.lastSolvedPlan,
+                            recentlyAIAdjustedFields: cameraEngine.recentlyAIAdjustedFields,
+                            isHardwareLockedByAI: cameraEngine.isHardwareLockedByAI,
+                            isAnalyzing: isAnalyzingDirector,
+                            isSlowNetworkAnalyzing: isSlowNetworkAnalyzing,
+                            isAEAFUserLocked: cameraEngine.isAEAFUserLocked,
+                            countdownRemaining: countdownRemaining,
+                            thermalWarning: thermalBannerText,
+                            isProMode: settings.isProMode,
+                            hideCenterGuidance: showVoiceCommandOverlay,
+                            activeSubjectLabel: activeSubjectLabel,
+                            hasLockedSubjectSelection: lockedSubject != nil,
+                            pendingCandidates: pendingCandidates,
+                            isSubjectSelectionMode: isSubjectSelectionMode,
+                            isCinemaLookActive: activeCinemaLook != nil && isUserOnNeutralOrCinemaLook,
+                            cinemaLookCaption: activeCinemaLook.map { cleanCinemaPillTitle(for: $0) },
+                            cinemaWhisperText: cinemaWhisperText,
+                            activeOpticalIntent: activeOpticalIntent,
+                            onDismissGuidance: {
+                                cancelVerificationAndResetRound()
+                                cancelInFlightDirectorAnalysis()
+                                motionTracker.dismissGuidanceByUser()
+                            },
+                            onCancelAnalyzing: {
+                                cancelInFlightDirectorAnalysis()
+                                if lockedSubject != nil && activeSubjectLabel == nil {
+                                    clearSubjectAlignmentState()
+                                }
+                            },
+                            onUnlockAEAF: {
+                                cameraEngine.unlockAEAF()
+                                focusReticlePoint = nil
+                                isAdjustingExposureDrag = false
+                            },
+                            onCancelCountdown: {
+                                cancelCountdown()
+                            },
+                            onClearLockedSubject: {
+                                clearSubjectAlignmentState()
+                                cancelVerificationAndResetRound()
+                                cancelInFlightDirectorAnalysis(resetSession: true)
+                                motionTracker.dismissGuidanceByUser()
+                            },
+                            onDismissCandidates: {
+                                clearSubjectAlignmentState()
+                                cancelVerificationAndResetRound()
+                                cancelInFlightDirectorAnalysis()
+                                motionTracker.dismissGuidanceByUser()
+                            },
+                            onSelectCandidate: { candidate in
+                                handleCandidateSelected(candidate)
+                            },
+                            onEnterLassoMode: {
+                                enterSubjectSelectionMode()
+                            },
+                            onResetCinemaLook: {
+                                resetLiveCinemaLookIfActive(markDismissedForScene: true)
+                            },
+                            onTapTelemetryBar: {
+                                if settings.isProMode {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        showProApertureStrip.toggle()
+                                    }
+                                }
+                            }
+                        )
+                    }
 
-                // V2.4/V3.0 Interactive Candidate Pins, Confirmation Brackets, Leica Hidden Frame & Freehand Lasso Canvas
-                if !cameraEngine.isCameraControlsFullscreen {
-                    SubjectSelectionOverlay(
-                        previewRenderer: cameraEngine.previewRenderer,
-                        orientationModel: orientationModel,
-                        isSelectionMode: isSubjectSelectionMode && countdownRemaining == nil,
-                        candidates: (isAnalyzingDirector || countdownRemaining != nil) ? [] : pendingCandidates,
-                        confirmedSubjectBox: detectedSubjectBox,
-                        confirmedSubjectName: activeSubjectLabel,
-                        confirmedFlashToken: confirmedSubjectFlashToken,
-                        hiddenFrame: (isAnalyzingDirector || countdownRemaining != nil || isSubjectSelectionMode || !pendingCandidates.isEmpty) ? nil : activeHiddenFrame,
-                        onSelectCandidate: { candidate in
-                            handleCandidateSelected(candidate)
-                        },
-                        onCompleteUserSelection: { selection in
-                            handleUserSelectionCompleted(selection)
-                        },
-                        onCancelSelectionMode: {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                isSubjectSelectionMode = false
+                    // V2.4/V3.0 Interactive Candidate Pins, Confirmation Brackets, Leica Hidden Frame & Freehand Lasso Canvas
+                    if !cameraEngine.isCameraControlsFullscreen {
+                        SubjectSelectionOverlay(
+                            previewRenderer: cameraEngine.previewRenderer,
+                            orientationModel: orientationModel,
+                            isSelectionMode: isSubjectSelectionMode && countdownRemaining == nil,
+                            candidates: (isAnalyzingDirector || countdownRemaining != nil) ? [] : pendingCandidates,
+                            confirmedSubjectBox: detectedSubjectBox,
+                            confirmedSubjectName: activeSubjectLabel,
+                            confirmedFlashToken: confirmedSubjectFlashToken,
+                            hiddenFrame: (isAnalyzingDirector || countdownRemaining != nil || isSubjectSelectionMode || !pendingCandidates.isEmpty) ? nil : activeHiddenFrame,
+                            onSelectCandidate: { candidate in
+                                handleCandidateSelected(candidate)
+                            },
+                            onCompleteUserSelection: { selection in
+                                handleUserSelectionCompleted(selection)
+                            },
+                            onCancelSelectionMode: {
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    isSubjectSelectionMode = false
+                                }
+                            },
+                            onAcceptHiddenFrame: { frame in
+                                acceptHiddenFrame(frame)
+                            },
+                            onDismissHiddenFrame: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    activeHiddenFrame = nil
+                                }
                             }
-                        },
-                        onAcceptHiddenFrame: { frame in
-                            acceptHiddenFrame(frame)
-                        },
-                        onDismissHiddenFrame: {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                activeHiddenFrame = nil
+                        )
+                    }
+
+                    // Isolated 0Hz DockKit Auto-Connect Banner (appears only when Flow 2 Pro docks in Free Shoot!)
+                    if !cameraEngine.isCameraControlsFullscreen && !dismissedDockKitPrompt {
+                        DockKitConnectedBannerLeaf(
+                            dockKit: dockKitController,
+                            onEnterAIStudio: {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    appCameraMode = .aiPhotographer
+                                }
+                            },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    dismissedDockKitPrompt = true
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
 
                 // Gravity-rotated overlays (banners, voice bar, toasts, burst & permission cards stay upright in landscape!)
@@ -1328,9 +1419,67 @@ public struct ViewfinderScreen: View {
                 .disabled(cameraEngine.authorizationStatus == .denied || cameraEngine.authorizationStatus == .restricted)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
         }
         .background(Color.black)
+    }
+
+    /// Apple-Camera-style compact bottom mode switcher (`自由拍 | AI 摄影师`, 28pt tall, zero top-bar overflow!).
+    private var cameraModeSwitchStrip: some View {
+        HStack(spacing: 24) {
+            ForEach(LuminaCameraMode.allCases, id: \.self) { mode in
+                let isSelected = (appCameraMode == mode)
+                Button {
+                    guard appCameraMode != mode else { return }
+                    LuminaHapticsEngine.shared.playFilmRollDetent()
+                    withAnimation(.snappy(duration: 0.22)) {
+                        appCameraMode = mode
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        HStack(spacing: 4) {
+                            if mode == .aiPhotographer {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            Text(mode.rawValue)
+                                .font(.system(size: 12.5, weight: isSelected ? .heavy : .semibold))
+                        }
+                        .foregroundStyle(isSelected ? Color("AccentColor") : .white.opacity(0.62))
+
+                        Capsule()
+                            .fill(isSelected ? Color("AccentColor") : .clear)
+                            .frame(width: 22, height: 2.5)
+                    }
+                    .frame(minWidth: 72, minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        .background(Color.black)
+    }
+
+    private func handleCameraModeChanged(_ newMode: LuminaCameraMode) {
+        if newMode == .aiPhotographer {
+            cancelCountdown()
+            activeHiddenFrame = nil
+            clearSubjectAlignmentState()
+            cancelVerificationAndResetRound()
+            cancelInFlightDirectorAnalysis()
+            motionTracker.clearGuidance()
+            if cameraEngine.isAEAFUserLocked {
+                cameraEngine.unlockAEAF()
+            }
+            focusReticlePoint = nil
+            isAdjustingExposureDrag = false
+            Task { await agentViewModel.enterStudioMode() }
+        } else {
+            Task { await agentViewModel.exitStudioMode() }
+        }
     }
 
     private var zoomWheel: some View {
@@ -2769,6 +2918,55 @@ public struct ViewfinderScreen: View {
             return "\(Int(factor.rounded()))"
         }
         return String(format: "%.1f", factor)
+    }
+}
+
+// MARK: - Isolated 0Hz DockKit Auto-Connect Prompt Leaf
+
+@MainActor
+private struct DockKitConnectedBannerLeaf: View {
+    @ObservedObject var dockKit: DockKitGimbalController
+    let onEnterAIStudio: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        if dockKit.isConnected {
+            VStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "link.circle.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                    Button(action: onEnterAIStudio) {
+                        Text("已连接 \(dockKit.accessoryName.isEmpty ? "Flow 2 Pro" : dockKit.accessoryName) · 开启 AI 摄影师 →")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭云台提示")
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 4)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.84), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(Color(red: 0.28, green: 0.90, blue: 0.56).opacity(0.70), lineWidth: 0.9)
+                )
+                .padding(.top, 10)
+                Spacer()
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
     }
 }
 

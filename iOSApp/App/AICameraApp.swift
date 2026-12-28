@@ -18,8 +18,12 @@ public struct AICameraApp: App {
     @StateObject private var speechRecognizer: SpeechCommandRecognizer
     @StateObject private var updateChecker: AppUpdateChecker
 
-    // Plain `let` (NOT @StateObject!) so 20–60Hz MotionGuidanceTracker ticks NEVER re-evaluate AICameraApp.body!
+    // Plain `let` (NOT @StateObject!) so 20–60Hz MotionGuidanceTracker ticks or V4.0 Agent
+    // updates NEVER re-evaluate AICameraApp.body!
     private let motionTracker: MotionGuidanceTracker
+    private let dockKitController: DockKitGimbalController
+    private let voiceDirector: LuminaVoiceDirector
+    private let agentViewModel: AgentStudioViewModel
     private let deepSeekClient: DeepSeekClient
     private let directorCoordinator: DirectorRequestCoordinator
     private let photoExporter: PhotoExportActor
@@ -34,6 +38,18 @@ public struct AICameraApp: App {
         let updater = AppUpdateChecker()
         let client = appSettings.makeDeepSeekClient()
         let coordinator = DirectorRequestCoordinator(client: client)
+        let dockKit = DockKitGimbalController()
+        let voice = LuminaVoiceDirector(speechRecognizer: speech)
+        let agentVM = AgentStudioViewModel(
+            cameraEngine: engine,
+            dockKit: dockKit,
+            voiceDirector: voice,
+            motionTracker: motion,
+            settings: appSettings,
+            deepSeekClient: client,
+            photoExporter: .shared,
+            persistenceStore: store
+        )
 
         _settings = StateObject(wrappedValue: appSettings)
         _cameraEngine = StateObject(wrappedValue: engine)
@@ -42,6 +58,9 @@ public struct AICameraApp: App {
         _updateChecker = StateObject(wrappedValue: updater)
 
         self.motionTracker = motion
+        self.dockKitController = dockKit
+        self.voiceDirector = voice
+        self.agentViewModel = agentVM
         self.deepSeekClient = client
         self.directorCoordinator = coordinator
         self.photoExporter = .shared
@@ -52,6 +71,8 @@ public struct AICameraApp: App {
             ViewfinderScreen(
                 cameraEngine: cameraEngine,
                 motionTracker: motionTracker,
+                dockKitController: dockKitController,
+                agentViewModel: agentViewModel,
                 settings: settings,
                 persistenceStore: persistenceStore,
                 speechRecognizer: speechRecognizer,
@@ -61,6 +82,8 @@ public struct AICameraApp: App {
                 photoExporter: photoExporter
             )
             .task {
+                // Start passive DockKit accessory discovery cleanly (zero blocking)
+                dockKitController.startMonitoring()
                 // Non-blocking parallel hydration of Keychain secrets, SwiftData persistence, and SideStore updates
                 async let keyTask: Void = hydrateCredentials()
                 async let storeTask: Void = hydratePersistence()

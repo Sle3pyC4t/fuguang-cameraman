@@ -267,6 +267,8 @@ public final class MotionGuidanceTracker: ObservableObject {
     private nonisolated(unsafe) var physicalOrientationDetector = PhysicalOrientationDetector()
     private nonisolated(unsafe) var protectedInterfaceOrientation: CameraInterfaceOrientation = .portrait
     private nonisolated(unsafe) var protectedIsFrontCamera: Bool = false
+    private nonisolated(unsafe) var recentGyroSamples: [(timestamp: TimeInterval, omega: Double)] = []
+    private nonisolated(unsafe) var cachedStationaryPropped: Bool = false
 
     private var latestOrientation: PortraitCameraOrientation?
     private var lastReliableHeadingDegrees: Double = 0.0
@@ -328,6 +330,9 @@ public final class MotionGuidanceTracker: ObservableObject {
             let timestamp = ProcessInfo.processInfo.systemUptime
             let g = motion.gravity
             let gravity = GravityVector3(x: g.x, y: g.y, z: g.z)
+            let rate = motion.rotationRate
+            let omega = (rate.x * rate.x + rate.y * rate.y + rate.z * rate.z).squareRoot()
+            self.recordGyroSampleOnMotionQueue(omega: omega, now: timestamp)
             let (detectedOrientation, frontCamera) = self.updatePhysicalOrientationOnMotionQueue(
                 gravity: gravity,
                 now: timestamp
@@ -442,6 +447,47 @@ public final class MotionGuidanceTracker: ObservableObject {
     /// used for scene-change subject drift checks).
     public func currentAttitudeSnapshot() -> MotionAttitudeSnapshot? {
         snapshotAnchorAttitude()
+    }
+
+    /// Rolling 1.5s gyro RMS angular speed (`rad/s`) used by V4.0 Agent Studio to distinguish
+    /// a stationary propped phone (`< 0.002 rad/s`) from a handheld phone (`>= 0.008 rad/s`).
+    public var recentGyroRMS: Double {
+        orientationLock.lock()
+        defer { orientationLock.unlock() }
+        guard !recentGyroSamples.isEmpty else { return 0.0 }
+        let sumSq = recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
+        return (sumSq / Double(recentGyroSamples.count)).squareRoot()
+    }
+
+    /// True when the phone has been physically stationary (`< 0.002 rad/s` RMS) over the recent
+    /// `1.5s` window (e.g. propped against a cup/tripod); clears to `false` once handheld tremor
+    /// exceeds `>= 0.008 rad/s`.
+    public var isStationaryPropped: Bool {
+        orientationLock.lock()
+        defer { orientationLock.unlock() }
+        return cachedStationaryPropped
+    }
+
+    private nonisolated func recordGyroSampleOnMotionQueue(omega: Double, now: TimeInterval) {
+        guard omega.isFinite else { return }
+        orientationLock.lock()
+        recentGyroSamples.append((timestamp: now, omega: omega))
+        let cutoff = now - 1.5
+        while let first = recentGyroSamples.first, first.timestamp < cutoff {
+            recentGyroSamples.removeFirst()
+        }
+        if let oldest = recentGyroSamples.first, (now - oldest.timestamp) >= 0.8, !recentGyroSamples.isEmpty {
+            let sumSq = recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
+            let rms = (sumSq / Double(recentGyroSamples.count)).squareRoot()
+            if cachedStationaryPropped {
+                if rms >= 0.008 {
+                    cachedStationaryPropped = false
+                }
+            } else if rms < 0.002 {
+                cachedStationaryPropped = true
+            }
+        }
+        orientationLock.unlock()
     }
 
     /// Computes the maximum angular drift in degrees (`max(|Δyaw|, |Δpitch|, |Δroll|)`) between

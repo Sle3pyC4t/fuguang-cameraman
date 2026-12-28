@@ -381,6 +381,8 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
     public var burstTimeout: TimeInterval
     public var connectionTestTimeout: TimeInterval
     public var darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort
+    /// Per-step timeout for the V4.0 continuous Vision + Tool-Calling agent loop.
+    public var agentTimeout: TimeInterval
 
     public init(
         baseURL: URL = DeepSeekConfiguration.defaultBaseURL,
@@ -389,7 +391,8 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         darkroomTimeout: TimeInterval = 25.0,
         burstTimeout: TimeInterval = 25.0,
         connectionTestTimeout: TimeInterval = 10.0,
-        darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort = .low
+        darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort = .low,
+        agentTimeout: TimeInterval = 15.0
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -398,6 +401,7 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         self.burstTimeout = max(1.0, burstTimeout)
         self.connectionTestTimeout = max(1.0, connectionTestTimeout)
         self.darkroomReasoningEffort = darkroomReasoningEffort
+        self.agentTimeout = max(1.0, agentTimeout)
     }
 
     /// Resolves the full `/chat/completions` endpoint URL while preserving any version prefix

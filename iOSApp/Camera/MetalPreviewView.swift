@@ -84,6 +84,8 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         var transitionStartTime: TimeInterval = 0
         var transitionDuration: TimeInterval = 0
         var isTransitioningRecipe: Bool = false
+        var minFrameIntervalSeconds: TimeInterval = 0
+        var lastRenderUptime: TimeInterval = 0
         var masks: SemanticMasks?
         var virtualApertureBlurRadius: Double = 0.0
         var isGradingSuspended: Bool = false
@@ -211,12 +213,28 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             }
         }
         state.frameSequence &+= 1
-        let allowed = state.isRenderingAllowed && state.metalLayer != nil
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval = state.minFrameIntervalSeconds
+        let withinCadence = (interval <= 0.0)
+            || state.stateDirty
+            || state.isTransitioningRecipe
+            || ((now - state.lastRenderUptime) >= interval)
+        let allowed = state.isRenderingAllowed && state.metalLayer != nil && withinCadence
         stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
         }
+    }
+
+    /// Throttles Metal preview cadence for V4.0 Agent Studio thermal control (`60` = full sensor rate,
+    /// `30` = Studio normal, `15` = Blind Rear 48MP or `.serious` thermal state). Zero `MTKView` rebuilds.
+    public nonisolated func updateTargetFPS(_ fps: Int) {
+        let clamped = min(max(fps, 1), 60)
+        let interval: TimeInterval = (clamped >= 60) ? 0.0 : (1.0 / Double(clamped))
+        stateLock.lock()
+        state.minFrameIntervalSeconds = interval
+        stateLock.unlock()
     }
 
     /// Updates live grading recipe immediately, cancelling any in-flight optical morph.
@@ -618,6 +636,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         }
         let currentFrameSequence = state.frameSequence
         state.lastRenderedSequence = currentFrameSequence
+        state.lastRenderUptime = now
         state.stateDirty = state.isTransitioningRecipe
         let recipe = state.recipe
         let masks = state.masks

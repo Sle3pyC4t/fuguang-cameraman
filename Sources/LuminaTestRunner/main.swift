@@ -15,6 +15,7 @@ var runner = TestRunner(filter: filter)
 await CoreTestSuite.runAll(&runner)
 await GradingTestSuite.runAll(&runner)
 await AITestSuite.runAll(&runner)
+await AgentTestSuite.runAll(&runner)
 
 let exitCode = runner.printSummary()
 exit(exitCode)

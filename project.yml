@@ -23,8 +23,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GENERATE_INFOPLIST_FILE: NO
-    MARKETING_VERSION: "3.0.0"
-    CURRENT_PROJECT_VERSION: "30"
+    MARKETING_VERSION: "4.0.0"
+    CURRENT_PROJECT_VERSION: "40"
 
 targets:
   LuminaCamera:
@@ -45,11 +45,13 @@ targets:
       - sdk: CoreHaptics.framework
       - sdk: CoreImage.framework
       - sdk: CoreMotion.framework
+      - sdk: DockKit.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: Photos.framework
       - sdk: PhotosUI.framework
       - sdk: Security.framework
+      - sdk: Spatial.framework
       - sdk: Speech.framework
       - sdk: SwiftData.framework
       - sdk: Vision.framework

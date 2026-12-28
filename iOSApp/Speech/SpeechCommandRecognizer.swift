@@ -84,16 +84,29 @@ public final class SpeechCommandRecognizer: ObservableObject {
     @Published public private(set) var authorizationStatus: SpeechAuthorizationStatus = .notDetermined
     @Published public private(set) var errorMessage: String?
 
+    /// When `true` (set by `LuminaVoiceDirector` during V4.0 Agent Studio sessions), the recognizer assumes an
+    /// externally owned `.playAndRecord` loudspeaker session is already active: it skips its own category/mode
+    /// reconfiguration, never deactivates the shared `AVAudioSession` on teardown (so studio TTS stays on the
+    /// loudspeaker), and leaves `LuminaSoundEngine` speech suppression to the session owner.
+    public var isStudioAudioSessionManaged: Bool = false
+
     // MARK: - Private Audio & Speech Engines
 
     private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private let tapRequestLock = NSLock()
+    private nonisolated(unsafe) var tapRecognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var isTapInstalled = false
     private var activeSessionToken = UUID()
     private var listenGeneration: UInt64 = 0
+    private var recognitionRenewalTask: Task<Void, Never>?
+    private var renewalTranscriptPrefix: String = ""
     private nonisolated(unsafe) var audioObserverTokens: [NSObjectProtocol] = []
+
+    /// Safe auto-renewal interval (45s) staying cleanly below Apple's hard 60s `SFSpeechRecognizer` task limit.
+    private static let studioRecognitionRenewalSeconds: Double = 45.0
 
     /// Photography domain hints boosting on-device recognition accuracy for camera/darkroom commands.
     private static let photographyContextualStrings: [String] = [
@@ -217,22 +230,27 @@ public final class SpeechCommandRecognizer: ObservableObject {
         }
 
         // Suppress mechanical camera micro-sounds before taking `.playAndRecord` so clicks never bleed into the mic.
-        LuminaSoundEngine.shared.setSuppressedForSpeech(true)
+        if !isStudioAudioSessionManaged {
+            LuminaSoundEngine.shared.setSuppressedForSpeech(true)
+        }
 
         // Configure audio session cooperatively so AVCaptureSession video streaming stays uninterrupted.
+        // In V4.0 Agent Studio mode the loudspeaker `.playAndRecord` session is owned by `LuminaVoiceDirector`.
         let audioSession = AVAudioSession.sharedInstance()
-        do {
-            try audioSession.setCategory(
-                .playAndRecord,
-                mode: .measurement,
-                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
-            )
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            LuminaSoundEngine.shared.setSuppressedForSpeech(false)
-            let wrapped = SpeechRecognizerError.audioEngineStartFailed(error.localizedDescription)
-            errorMessage = wrapped.localizedDescription
-            throw wrapped
+        if !isStudioAudioSessionManaged {
+            do {
+                try audioSession.setCategory(
+                    .playAndRecord,
+                    mode: .measurement,
+                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+                )
+                try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            } catch {
+                LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+                let wrapped = SpeechRecognizerError.audioEngineStartFailed(error.localizedDescription)
+                errorMessage = wrapped.localizedDescription
+                throw wrapped
+            }
         }
 
         // Reset AVAudioEngine graph AFTER session activation so Bluetooth / route sample rates stay in sync.
@@ -260,8 +278,10 @@ public final class SpeechCommandRecognizer: ObservableObject {
             : busOutputFormat
 
         guard activeFormat.sampleRate > 0, activeFormat.channelCount > 0 else {
-            try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-            LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+            if !isStudioAudioSessionManaged {
+                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                LuminaSoundEngine.shared.setSuppressedForSpeech(false)
+            }
             let err = SpeechRecognizerError.invalidAudioInputFormat
             errorMessage = err.localizedDescription
             throw err
@@ -270,13 +290,16 @@ public final class SpeechCommandRecognizer: ObservableObject {
         let sessionToken = UUID()
         activeSessionToken = sessionToken
         recognitionRequest = request
+        setTapRecognitionRequest(request)
+        renewalTranscriptPrefix = ""
         transcript = ""
         audioLevel = 0.0
 
         // Defensively clear any residual tap before installing with `format: nil` (native hardware bus format).
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            request.append(buffer)
+            guard let self = self else { return }
+            self.appendAudioBufferToActiveRequest(buffer)
             let rms = Self.computeNormalizedAudioLevel(from: buffer)
             Task { @MainActor [weak self] in
                 guard let self = self, self.activeSessionToken == sessionToken, self.isListening else { return }
@@ -303,12 +326,34 @@ public final class SpeechCommandRecognizer: ObservableObject {
 
         isListening = true
 
+        attachRecognitionTask(
+            recognizer: recognizer,
+            request: request,
+            sessionToken: sessionToken
+        )
+        scheduleStudioRenewalIfNeeded(sessionToken: sessionToken)
+    }
+
+    private func attachRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        sessionToken: UUID
+    ) {
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
                 guard let self = self, self.activeSessionToken == sessionToken else { return }
+                // Ignore callbacks from a previous task that was cleanly rolled over at 45s.
+                guard self.recognitionRequest === request else { return }
 
                 if let result = result {
-                    self.transcript = result.bestTranscription.formattedString
+                    let currentSegment = result.bestTranscription.formattedString
+                    if self.renewalTranscriptPrefix.isEmpty {
+                        self.transcript = currentSegment
+                    } else if currentSegment.isEmpty {
+                        self.transcript = self.renewalTranscriptPrefix
+                    } else {
+                        self.transcript = "\(self.renewalTranscriptPrefix) \(currentSegment)"
+                    }
                     if result.isFinal {
                         self.finishSessionCleanup()
                     }
@@ -323,6 +368,44 @@ public final class SpeechCommandRecognizer: ObservableObject {
                     self.finishSessionCleanup()
                 }
             }
+        }
+    }
+
+    /// Proactively rolls over `SFSpeechAudioBufferRecognitionRequest` every 45s during long Studio
+    /// sessions so Apple's 60s task limit never kills hands-free listening.
+    private func scheduleStudioRenewalIfNeeded(sessionToken: UUID) {
+        recognitionRenewalTask?.cancel()
+        guard isStudioAudioSessionManaged else { return }
+        recognitionRenewalTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.studioRecognitionRenewalSeconds * 1_000_000_000))
+            guard !Task.isCancelled,
+                  let self = self,
+                  self.isListening,
+                  self.isStudioAudioSessionManaged,
+                  self.activeSessionToken == sessionToken,
+                  let recognizer = self.speechRecognizer,
+                  recognizer.isAvailable else { return }
+
+            let previousRequest = self.recognitionRequest
+            let previousTask = self.recognitionTask
+            self.renewalTranscriptPrefix = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let nextRequest = SFSpeechAudioBufferRecognitionRequest()
+            nextRequest.shouldReportPartialResults = true
+            nextRequest.contextualStrings = Self.photographyContextualStrings
+            if #available(iOS 16.0, *) {
+                nextRequest.addsPunctuation = true
+            }
+            if recognizer.supportsOnDeviceRecognition {
+                nextRequest.requiresOnDeviceRecognition = true
+            }
+            self.recognitionRequest = nextRequest
+            self.setTapRecognitionRequest(nextRequest)
+            self.attachRecognitionTask(recognizer: recognizer, request: nextRequest, sessionToken: sessionToken)
+
+            previousRequest?.endAudio()
+            previousTask?.cancel()
+            self.scheduleStudioRenewalIfNeeded(sessionToken: sessionToken)
         }
     }
 
@@ -386,6 +469,12 @@ public final class SpeechCommandRecognizer: ObservableObject {
             }
             Task { @MainActor [weak self] in
                 guard let self = self, self.isListening else { return }
+                // V4.0 P0 fix: In Agent Studio mode LuminaVoiceDirector owns AVAudioSession.
+                // Ignoring `.categoryChange` / `.newDeviceAvailable` prevents STT from self-destructing
+                // when HFP/A2DP activates or the camera shutter fires.
+                if self.isStudioAudioSessionManaged && reason != .oldDeviceUnavailable {
+                    return
+                }
                 self.finishSessionCleanup()
             }
         }
@@ -413,19 +502,36 @@ public final class SpeechCommandRecognizer: ObservableObject {
     }
 
     private func teardownAudioAndTask(deactivateSession: Bool) {
+        recognitionRenewalTask?.cancel()
+        recognitionRenewalTask = nil
+        renewalTranscriptPrefix = ""
+        setTapRecognitionRequest(nil)
         stopAudioInputOnly()
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
 
-        if deactivateSession {
+        if deactivateSession && !isStudioAudioSessionManaged {
             try? AVAudioSession.sharedInstance().setActive(
                 false,
                 options: .notifyOthersOnDeactivation
             )
             LuminaSoundEngine.shared.setSuppressedForSpeech(false)
         }
+    }
+
+    private nonisolated func setTapRecognitionRequest(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+        tapRequestLock.lock()
+        tapRecognitionRequest = request
+        tapRequestLock.unlock()
+    }
+
+    private nonisolated func appendAudioBufferToActiveRequest(_ buffer: AVAudioPCMBuffer) {
+        tapRequestLock.lock()
+        let active = tapRecognitionRequest
+        tapRequestLock.unlock()
+        active?.append(buffer)
     }
 
     /// Computes normalized `[0, 1]` perceptual microphone amplitude from a PCM audio buffer.

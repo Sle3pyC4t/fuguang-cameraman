@@ -42,6 +42,14 @@ public protocol DeepSeekClientProtocol: Sendable {
 
     func extractFilmDNA(referenceImageData: Data) async throws -> FilmDNARecipe
 
+    /// V4.0: One step of the continuous multi-turn Vision + Tool-Calling agent loop.
+    func runAgentToolStep(
+        messages: [AgentWireMessage],
+        tools: [AgentToolDefinition],
+        enableThinking: Bool,
+        maxTokens: Int
+    ) async throws -> AgentModelTurn
+
     func testConnection() async throws -> Bool
 }
 
@@ -414,6 +422,78 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         return normalizeFilmDNA(decoded)
     }
 
+    // MARK: - V4.0 Continuous Vision + Tool-Calling Agent Step
+
+    public func runAgentToolStep(
+        messages: [AgentWireMessage],
+        tools: [AgentToolDefinition],
+        enableThinking: Bool,
+        maxTokens: Int
+    ) async throws -> AgentModelTurn {
+        try checkCancellation()
+
+        guard !messages.isEmpty else {
+            throw DeepSeekError.invalidRequest("Agent conversation must not be empty.")
+        }
+
+        let thinking: DeepSeekThinkingConfig = enableThinking
+            ? .enabled(effort: configuration.darkroomReasoningEffort)
+            : .disabled
+        let wireMessages = AgentWireMessage.sanitizedForWireRequest(
+            messages,
+            stripAllReasoning: !enableThinking
+        )
+        let requestPayload = AgentChatRequest(
+            model: configuration.model,
+            messages: wireMessages,
+            tools: tools,
+            thinking: thinking,
+            temperature: enableThinking ? nil : 0.3,
+            maxTokens: min(max(maxTokens, 64), 8192)
+        )
+
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(requestPayload)
+        } catch {
+            throw DeepSeekError.invalidRequest("Failed to encode agent request: \(error.localizedDescription)")
+        }
+
+        let responseData = try await performChatRequest(bodyData: bodyData, timeout: configuration.agentTimeout)
+
+        let response: AgentChatResponse
+        do {
+            response = try JSONDecoder().decode(AgentChatResponse.self, from: responseData)
+        } catch {
+            let rawText = String(data: responseData, encoding: .utf8) ?? "<binary>"
+            throw DeepSeekError.decodingFailed(
+                rawContent: rawText,
+                reason: "Invalid agent chat completion envelope: \(error.localizedDescription)"
+            )
+        }
+
+        self.lastUsage = response.usage
+        guard let choice = response.choices.first else {
+            throw DeepSeekError.emptyResponse
+        }
+        self.lastReasoningContent = choice.message.reasoningContent
+
+        let validCalls = (choice.message.toolCalls ?? []).filter {
+            !$0.function.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let turn = AgentModelTurn(
+            assistantText: choice.message.content,
+            reasoningContent: choice.message.reasoningContent,
+            toolCalls: validCalls,
+            finishReason: choice.finishReason,
+            usage: response.usage
+        )
+        guard turn.assistantText != nil || !turn.toolCalls.isEmpty else {
+            throw DeepSeekError.emptyResponse
+        }
+        return turn
+    }
+
     // MARK: - Connectivity Check
 
     public func testConnection() async throws -> Bool {
@@ -477,6 +557,38 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         _ payload: DeepSeekChatRequest,
         timeout: TimeInterval
     ) async throws -> String {
+        let bodyData: Data
+        do {
+            bodyData = try JSONEncoder().encode(payload)
+        } catch {
+            throw DeepSeekError.invalidRequest("Failed to encode chat request: \(error.localizedDescription)")
+        }
+
+        let data = try await performChatRequest(bodyData: bodyData, timeout: timeout)
+
+        let chatResponse: DeepSeekChatResponse
+        do {
+            chatResponse = try JSONDecoder().decode(DeepSeekChatResponse.self, from: data)
+        } catch {
+            let rawText = String(data: data, encoding: .utf8) ?? "<binary>"
+            throw DeepSeekError.decodingFailed(
+                rawContent: rawText,
+                reason: "Invalid chat completion envelope: \(error.localizedDescription)"
+            )
+        }
+
+        self.lastUsage = chatResponse.usage
+        self.lastReasoningContent = chatResponse.choices.first?.message.reasoningContent
+
+        guard let content = chatResponse.choices.first?.message.content,
+              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DeepSeekError.emptyResponse
+        }
+        return content
+    }
+
+    /// Shared authenticated `/chat/completions` POST transport with structured error mapping.
+    private func performChatRequest(bodyData: Data, timeout: TimeInterval) async throws -> Data {
         let apiKey = try await resolveAPIKey()
         let endpointURL = try configuration.chatCompletionsURL()
 
@@ -486,12 +598,7 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        do {
-            urlRequest.httpBody = try JSONEncoder().encode(payload)
-        } catch {
-            throw DeepSeekError.invalidRequest("Failed to encode chat request: \(error.localizedDescription)")
-        }
+        urlRequest.httpBody = bodyData
 
         let data: Data
         let response: URLResponse
@@ -523,26 +630,7 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         guard (200...299).contains(httpResponse.statusCode) else {
             throw mapHTTPError(statusCode: httpResponse.statusCode, headers: httpResponse.allHeaderFields, body: data)
         }
-
-        let chatResponse: DeepSeekChatResponse
-        do {
-            chatResponse = try JSONDecoder().decode(DeepSeekChatResponse.self, from: data)
-        } catch {
-            let rawText = String(data: data, encoding: .utf8) ?? "<binary>"
-            throw DeepSeekError.decodingFailed(
-                rawContent: rawText,
-                reason: "Invalid chat completion envelope: \(error.localizedDescription)"
-            )
-        }
-
-        self.lastUsage = chatResponse.usage
-        self.lastReasoningContent = chatResponse.choices.first?.message.reasoningContent
-
-        guard let content = chatResponse.choices.first?.message.content,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw DeepSeekError.emptyResponse
-        }
-        return content
+        return data
     }
 
     private func mapHTTPError(
