@@ -51,7 +51,6 @@ targets:
       - sdk: Photos.framework
       - sdk: PhotosUI.framework
       - sdk: Security.framework
-      - sdk: Spatial.framework
       - sdk: Speech.framework
       - sdk: SwiftData.framework
       - sdk: Vision.framework

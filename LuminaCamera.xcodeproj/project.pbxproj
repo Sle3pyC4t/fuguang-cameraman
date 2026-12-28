@@ -41,7 +41,6 @@
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
 		AA3000030000000000000001 /* CoreHaptics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000020000000000000001 /* CoreHaptics.framework */; };
 		AA3000040000000000000001 /* DockKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000030000000000000001 /* DockKit.framework */; };
-		AA3000050000000000000001 /* Spatial.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000040000000000000001 /* Spatial.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -80,7 +79,6 @@
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
 		BB3000020000000000000001 /* CoreHaptics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreHaptics.framework; path = System/Library/Frameworks/CoreHaptics.framework; sourceTree = SDKROOT; };
 		BB3000030000000000000001 /* DockKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = DockKit.framework; path = System/Library/Frameworks/DockKit.framework; sourceTree = SDKROOT; };
-		BB3000040000000000000001 /* Spatial.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Spatial.framework; path = System/Library/Frameworks/Spatial.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -92,7 +90,6 @@
 				AA3000020000000000000001 /* CoreMotion.framework in Frameworks */,
 				AA3000030000000000000001 /* CoreHaptics.framework in Frameworks */,
 				AA3000040000000000000001 /* DockKit.framework in Frameworks */,
-				AA3000050000000000000001 /* Spatial.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -248,7 +245,6 @@
 				BB3000010000000000000001 /* CoreMotion.framework */,
 				BB3000020000000000000001 /* CoreHaptics.framework */,
 				BB3000030000000000000001 /* DockKit.framework */,
-				BB3000040000000000000001 /* Spatial.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
