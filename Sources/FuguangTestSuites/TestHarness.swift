@@ -429,14 +429,23 @@ public enum FuguangTestRegistry {
         TestSuiteDescriptor(id: "film_dna", title: "3D LUTs, Annotation & Film DNA") { runner in
             FilmDNATestSuite.runAll(&runner)
         },
-        TestSuiteDescriptor(id: "director_ai", title: "DeepSeek Director & Spatial Guards") { runner in
-            await DirectorAITestSuite.runAll(&runner)
+        TestSuiteDescriptor(id: "director_core_ai", title: "DeepSeek Director Core & Session Memory") { runner in
+            await DirectorCoreAITestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "director_subject_ai", title: "DeepSeek Director Subject Disambiguation & V3.0") { runner in
+            await DirectorSubjectAITestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "director_physics_ai", title: "DeepSeek Director Spatial Physics & Zoom Guards") { runner in
+            await DirectorPhysicsGuardsTestSuite.runAll(&runner)
         },
         TestSuiteDescriptor(id: "creative_ai", title: "DeepSeek Darkroom, Burst, ContactSheet & DNA") { runner in
             await CreativeAITestSuite.runAll(&runner)
         },
         TestSuiteDescriptor(id: "agent_runtime", title: "V4.0 AgentRuntime & Swarm Loop") { runner in
             await AgentRuntimeTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "diagnostics_hardware_math", title: "V4.0.3 Diagnostics, DockKit Math & Voice Echo") { runner in
+            await DiagnosticsAndHardwareMathTestSuite.runAll(&runner)
         }
     ]
 

@@ -146,8 +146,8 @@ extension ViewfinderScreen {
 
     internal var timerToggleButton: some View {
         Button {
-            selfTimer = selfTimer.next
-            if let badge = selfTimer.badgeLabel {
+            viewModel.selfTimer = viewModel.selfTimer.next
+            if let badge = viewModel.selfTimer.badgeLabel {
                 flashToast("定时拍摄：\(badge)")
             } else {
                 cancelCountdown()
@@ -157,8 +157,8 @@ extension ViewfinderScreen {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "timer")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(selfTimer == .off ? .white.opacity(0.80) : Color("AccentColor"))
-                if let badge = selfTimer.badgeLabel {
+                    .foregroundStyle(viewModel.selfTimer == .off ? .white.opacity(0.80) : Color("AccentColor"))
+                if let badge = viewModel.selfTimer.badgeLabel {
                     Text(badge)
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(.black)
@@ -174,12 +174,12 @@ extension ViewfinderScreen {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(selfTimer == .off ? "定时拍摄：关闭" : "定时拍摄：\(selfTimer.rawValue)秒")
+        .accessibilityLabel(viewModel.selfTimer == .off ? "定时拍摄：关闭" : "定时拍摄：\(viewModel.selfTimer.rawValue)秒")
     }
 
     internal var aspectRatioPillButton: some View {
         Button {
-            activeHiddenFrame = nil
+            viewModel.activeHiddenFrame = nil
             cameraEngine.cycleCaptureAspectRatio()
         } label: {
             Text(cameraEngine.captureAspectRatio.rawValue)
@@ -230,9 +230,9 @@ extension ViewfinderScreen {
 
     internal var flipCameraButton: some View {
         Button {
-            captureSequence &+= 1
+            viewModel.captureSequence &+= 1
             cancelCountdown()
-            activeHiddenFrame = nil
+            viewModel.activeHiddenFrame = nil
             clearSubjectAlignmentState()
             resetLiveCinemaLookIfActive(markDismissedForScene: false)
             cancelVerificationAndResetRound()
@@ -262,7 +262,7 @@ extension ViewfinderScreen {
         }
         settings.isAutoGuidanceEnabled = nextState
         if !nextState {
-            activeHiddenFrame = nil
+            viewModel.activeHiddenFrame = nil
             resetLiveCinemaLookIfActive(markDismissedForScene: false)
             clearSubjectAlignmentState()
             cancelVerificationAndResetRound()
@@ -273,12 +273,12 @@ extension ViewfinderScreen {
     internal var cameraModeSwitchStrip: some View {
         HStack(spacing: 24) {
             ForEach(FuguangMode.allCases, id: \.self) { mode in
-                let isSelected = (appCameraMode == mode)
+                let isSelected = (viewModel.appCameraMode == mode)
                 Button {
-                    guard appCameraMode != mode else { return }
+                    guard viewModel.appCameraMode != mode else { return }
                     FuguangHapticsEngine.shared.playFilmRollDetent()
                     withAnimation(.snappy(duration: 0.22)) {
-                        appCameraMode = mode
+                        viewModel.appCameraMode = mode
                     }
                 } label: {
                     VStack(spacing: 3) {
@@ -311,7 +311,7 @@ extension ViewfinderScreen {
     internal func handleCameraModeChanged(_ newMode: FuguangMode) {
         if newMode == .aiPhotographer {
             cancelCountdown()
-            activeHiddenFrame = nil
+            viewModel.activeHiddenFrame = nil
             clearSubjectAlignmentState()
             cancelVerificationAndResetRound()
             cancelInFlightDirectorAnalysis()
@@ -335,7 +335,7 @@ extension ViewfinderScreen {
             ForEach(stops, id: \.self) { factor in
                 let isSelected = isZoomFactorActive(factor, current: currentZoom, allStops: stops)
                 Button {
-                    activeHiddenFrame = nil
+                    viewModel.activeHiddenFrame = nil
                     cameraEngine.setDisplayZoomFactor(factor, animated: true)
                 } label: {
                     Text(formatZoomStop(factor, currentZoom: currentZoom, isSelected: isSelected))

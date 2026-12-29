@@ -13,9 +13,9 @@ extension ViewfinderScreen {
     internal func refreshCachedGalleryThumbnail() {
         guard let captured = cameraEngine.lastCapturedPhoto else { return }
         if let cg = captured.previewCGImage {
-            cachedGalleryThumbnail = UIImage(cgImage: cg)
+            viewModel.cachedGalleryThumbnail = UIImage(cgImage: cg)
         } else if !captured.imageData.isEmpty, let img = UIImage(data: captured.imageData) {
-            cachedGalleryThumbnail = img
+            viewModel.cachedGalleryThumbnail = img
         }
     }
 
@@ -23,13 +23,13 @@ extension ViewfinderScreen {
     /// blocking on `pendingPhotoSave`, passing `pendingAssetSaveTask` so Darkroom attaches `phAssetLocalID` async!
     internal func openLatestOrPhotosInDarkroom() async {
         guard let captured = cameraEngine.lastCapturedPhoto else {
-            showPhotosPicker = true
+            viewModel.showPhotosPicker = true
             return
         }
 
-        let matchingLocalID: String? = (latestSavedAsset?.photoID == captured.id) ? latestSavedAsset?.localID : nil
-        let pendingSaveTask: Task<String?, Never>? = (matchingLocalID == nil && pendingPhotoSave?.photoID == captured.id)
-            ? pendingPhotoSave?.task
+        let matchingLocalID: String? = (viewModel.latestSavedAsset?.photoID == captured.id) ? viewModel.latestSavedAsset?.localID : nil
+        let pendingSaveTask: Task<String?, Never>? = (matchingLocalID == nil && viewModel.pendingPhotoSave?.photoID == captured.id)
+            ? viewModel.pendingPhotoSave?.task
             : nil
 
         let existing = matchingLocalID.flatMap { persistenceStore.fetchProject(phAssetLocalID: $0) }
@@ -51,22 +51,22 @@ extension ViewfinderScreen {
                 presentFullScreenCover(.darkroom(DarkroomSessionInput.fromLoadedAsset(loaded, existingProject: existing)))
                 return
             } catch {
-                showPhotosPicker = true
+                viewModel.showPhotosPicker = true
                 return
             }
         }
 
-        showPhotosPicker = true
+        viewModel.showPhotosPicker = true
     }
 
     internal func selectFilterPreset(_ preset: UserPresetDTO) {
-        let wasDifferentPreset = (cameraEngine.activePresetID != preset.id) || (activeCinemaLook != nil)
-        activeCinemaLook = nil
-        cinemaWhisperTask?.cancel()
-        cinemaWhisperText = nil
+        let wasDifferentPreset = (cameraEngine.activePresetID != preset.id) || (viewModel.activeCinemaLook != nil)
+        viewModel.activeCinemaLook = nil
+        viewModel.cinemaWhisperTask?.cancel()
+        viewModel.cinemaWhisperText = nil
 
         if preset.recipe.isIdentity {
-            isLiveCinemaLookDismissedForScene = false
+            viewModel.isLiveCinemaLookDismissedForScene = false
             cameraEngine.animateLivePreviewRecipe(to: .identity, presetID: preset.id, intensity: 1.0, duration: 0.30)
             if wasDifferentPreset {
                 FuguangHapticsEngine.shared.playFilmRollDetent()
@@ -90,15 +90,15 @@ extension ViewfinderScreen {
     internal func openFilmDNAExtractorSheet() {
         let engine = cameraEngine
         if let cg = engine.captureCurrentPreviewCGImage(maxEdge: 640) {
-            presetLibrarySampleImage = UIImage(cgImage: cg)
+            viewModel.presetLibrarySampleImage = UIImage(cgImage: cg)
         }
         presentModalSheet(.filmDNAExtractor)
     }
 
     internal func loadNewlyExtractedFilmRoll(_ preset: UserPresetDTO) {
-        activeCinemaLook = nil
-        activeOpticalIntent = preset.filmDNA?.preferredOpticalIntent
-        cinemaWhisperTask?.cancel()
+        viewModel.activeCinemaLook = nil
+        viewModel.activeOpticalIntent = preset.filmDNA?.preferredOpticalIntent
+        viewModel.cinemaWhisperTask?.cancel()
         cameraEngine.animateLivePreviewRecipe(to: preset.recipe, presetID: preset.id, intensity: 1.0, duration: 0.38)
         withAnimation(.snappy(duration: 0.2)) {
             showFilterIntensitySlider = false
@@ -110,7 +110,7 @@ extension ViewfinderScreen {
         let engine = cameraEngine
         Task { @MainActor in
             if let cg = engine.captureCurrentPreviewCGImage(maxEdge: 640) {
-                presetLibrarySampleImage = UIImage(cgImage: cg)
+                viewModel.presetLibrarySampleImage = UIImage(cgImage: cg)
             }
         }
     }
@@ -121,13 +121,13 @@ extension ViewfinderScreen {
             return
         }
 
-        if countdownRemaining != nil {
+        if viewModel.countdownRemaining != nil {
             cancelCountdown()
             return
         }
 
-        if selfTimer != .off {
-            startSelfTimerCountdown(seconds: selfTimer.rawValue)
+        if viewModel.selfTimer != .off {
+            startSelfTimerCountdown(seconds: viewModel.selfTimer.rawValue)
             return
         }
 
@@ -135,42 +135,42 @@ extension ViewfinderScreen {
     }
 
     internal func startSelfTimerCountdown(seconds: Int) {
-        countdownTask?.cancel()
-        isSubjectSelectionMode = false
-        pendingCandidates = []
-        activeHiddenFrame = nil
+        viewModel.countdownTask?.cancel()
+        viewModel.isSubjectSelectionMode = false
+        viewModel.pendingCandidates = []
+        viewModel.activeHiddenFrame = nil
         cancelVerificationAndResetRound()
         cancelInFlightDirectorAnalysis()
         motionTracker.clearGuidance()
-        countdownRemaining = seconds
-        countdownTask = Task { @MainActor in
+        viewModel.countdownRemaining = seconds
+        viewModel.countdownTask = Task { @MainActor in
             for remaining in stride(from: seconds, through: 1, by: -1) {
                 guard !Task.isCancelled else { return }
-                countdownRemaining = remaining
+                viewModel.countdownRemaining = remaining
                 if settings.enableHaptics {
                     UIImpactFeedbackGenerator(style: remaining == 1 ? .medium : .light).impactOccurred()
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard !Task.isCancelled else { return }
-            countdownRemaining = nil
-            countdownTask = nil
+            viewModel.countdownRemaining = nil
+            viewModel.countdownTask = nil
             performImmediateSingleCapture()
         }
     }
 
     internal func cancelCountdown() {
-        countdownTask?.cancel()
-        countdownTask = nil
-        countdownRemaining = nil
+        viewModel.countdownTask?.cancel()
+        viewModel.countdownTask = nil
+        viewModel.countdownRemaining = nil
     }
 
     internal func performImmediateSingleCapture() {
         guard !cameraEngine.isCapturingPhoto, !cameraEngine.isCapturingBurst else { return }
 
-        captureSequence &+= 1
-        activeHiddenFrame = nil
-        isLiveCinemaLookDismissedForScene = false
+        viewModel.captureSequence &+= 1
+        viewModel.activeHiddenFrame = nil
+        viewModel.isLiveCinemaLookDismissedForScene = false
         clearSubjectAlignmentState()
         cancelVerificationAndResetRound()
         cancelInFlightDirectorAnalysis()
@@ -205,7 +205,7 @@ extension ViewfinderScreen {
                 let saveTask = Task<String?, Never> { @MainActor in
                     do {
                         let exported = try await photoExporter.saveCapturedPhoto(photo)
-                        latestSavedAsset = (photoID: photo.id, localID: exported.phAssetLocalID)
+                        viewModel.latestSavedAsset = (photoID: photo.id, localID: exported.phAssetLocalID)
                         let project = PhotoProjectDTO(
                             id: photo.id,
                             phAssetLocalID: exported.phAssetLocalID,
@@ -226,10 +226,10 @@ extension ViewfinderScreen {
                         return nil
                     }
                 }
-                pendingPhotoSave = (photoID: photo.id, task: saveTask)
+                viewModel.pendingPhotoSave = (photoID: photo.id, task: saveTask)
                 _ = await saveTask.value
-                if pendingPhotoSave?.photoID == photo.id {
-                    pendingPhotoSave = nil
+                if viewModel.pendingPhotoSave?.photoID == photo.id {
+                    viewModel.pendingPhotoSave = nil
                 }
             } catch {
                 flashToast(error.localizedDescription)
@@ -243,10 +243,10 @@ extension ViewfinderScreen {
               cameraEngine.authorizationStatus == .authorized else {
             return
         }
-        captureSequence &+= 1
+        viewModel.captureSequence &+= 1
         cancelCountdown()
-        activeHiddenFrame = nil
-        isLiveCinemaLookDismissedForScene = false
+        viewModel.activeHiddenFrame = nil
+        viewModel.isLiveCinemaLookDismissedForScene = false
         clearSubjectAlignmentState()
         cancelVerificationAndResetRound()
         cancelInFlightDirectorAnalysis()
@@ -263,7 +263,7 @@ extension ViewfinderScreen {
                 } else if let single = frames.first {
                     let exported = try? await photoExporter.saveCapturedPhoto(single)
                     if let localID = exported?.phAssetLocalID {
-                        latestSavedAsset = (photoID: single.id, localID: localID)
+                        viewModel.latestSavedAsset = (photoID: single.id, localID: localID)
                     }
                     presentFullScreenCover(.darkroom(DarkroomSessionInput.fromCapturedPhoto(
                         single,
@@ -276,7 +276,7 @@ extension ViewfinderScreen {
         }
     }
     internal func openPickedPhotoInDarkroom(_ item: PhotosPickerItem) async {
-        defer { selectedPhotoPickerItem = nil }
+        defer { viewModel.selectedPhotoPickerItem = nil }
 
         if let localID = item.itemIdentifier, !localID.isEmpty {
             do {
@@ -337,9 +337,9 @@ extension ViewfinderScreen {
     }
 
     internal func scheduleFocusReticleAutoHide(locked: Bool) {
-        focusReticleHideTask?.cancel()
+        viewModel.focusReticleHideTask?.cancel()
         let durationNs: UInt64 = locked ? 2_800_000_000 : 2_000_000_000
-        focusReticleHideTask = Task { @MainActor in
+        viewModel.focusReticleHideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: durationNs)
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) {
@@ -351,32 +351,32 @@ extension ViewfinderScreen {
 
     internal func presentMissingKeyBanner() {
         withAnimation(.snappy) {
-            showMissingKeyBanner = true
+            viewModel.showMissingKeyBanner = true
         }
-        missingKeyDismissTask?.cancel()
-        missingKeyDismissTask = Task { @MainActor in
+        viewModel.missingKeyDismissTask?.cancel()
+        viewModel.missingKeyDismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.22)) {
-                showMissingKeyBanner = false
+                viewModel.showMissingKeyBanner = false
             }
         }
     }
 
     internal func dismissMissingKeyBanner() {
-        missingKeyDismissTask?.cancel()
-        missingKeyDismissTask = nil
+        viewModel.missingKeyDismissTask?.cancel()
+        viewModel.missingKeyDismissTask = nil
         withAnimation(.easeOut(duration: 0.18)) {
-            showMissingKeyBanner = false
+            viewModel.showMissingKeyBanner = false
         }
     }
 
     internal func flashToast(_ message: String) {
-        directorErrorToast = message
+        viewModel.directorErrorToast = message
         Task {
             try? await Task.sleep(nanoseconds: 2_600_000_000)
-            if directorErrorToast == message {
-                directorErrorToast = nil
+            if viewModel.directorErrorToast == message {
+                viewModel.directorErrorToast = nil
             }
         }
     }

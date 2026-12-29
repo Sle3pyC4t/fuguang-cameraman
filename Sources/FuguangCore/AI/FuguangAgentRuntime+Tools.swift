@@ -13,6 +13,7 @@ extension FuguangAgentRuntime {
         let neededPrior = config.maxConsecutiveDuplicateTools - 1
         if recentSignatures.count >= neededPrior && recentSignatures.suffix(neededPrior).allSatisfy({ $0 == sig }) {
             recentSignatures.removeAll()
+            FuguangLog.warning("Agent blocked duplicate tool loop: \(tool.rawValue)", category: .agent)
             return ToolOutcome(json: compactJSON([
                 "ok": false, "blocked": true,
                 "reason": .string("连续 \(config.maxConsecutiveDuplicateTools) 次重复调用相同参数，请立即换策略、推进下一步或收工。")
@@ -23,6 +24,7 @@ extension FuguangAgentRuntime {
             recentSignatures.removeFirst()
         }
         snapshot.lastToolSummary = tool.displayLabel
+        FuguangLog.debug("Agent tool dispatch: \(tool.rawValue)", category: .agent)
 
         do {
             switch tool {
@@ -40,6 +42,7 @@ extension FuguangAgentRuntime {
         } catch is CancellationError {
             return ToolOutcome(json: compactJSON(["ok": false, "status": "cancelled_by_user"]))
         } catch {
+            FuguangLog.warning("Agent tool \(tool.rawValue) failed", error: error, category: .agent)
             return ToolOutcome(json: compactJSON(["ok": false, "error": .string(error.localizedDescription)]))
         }
     }

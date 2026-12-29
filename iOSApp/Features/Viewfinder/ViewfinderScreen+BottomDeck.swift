@@ -45,7 +45,7 @@ extension ViewfinderScreen {
                     alignmentBadge: motionTracker.alignmentBadgeModel,
                     isCapturingPhoto: cameraEngine.isCapturingPhoto,
                     isCapturingBurst: cameraEngine.isCapturingBurst,
-                    isCountingDown: countdownRemaining != nil,
+                    isCountingDown: viewModel.countdownRemaining != nil,
                     isDisabled: cameraEngine.authorizationStatus == .denied || cameraEngine.authorizationStatus == .restricted,
                     enableHaptics: settings.enableHaptics,
                     onSingleCapture: {
@@ -57,7 +57,7 @@ extension ViewfinderScreen {
                 )
                 Spacer()
                 VoiceDirectorButton(
-                    isAnalyzing: isAnalyzingDirector,
+                    isAnalyzing: viewModel.isAnalyzingDirector,
                     isListening: speechRecognizer.isListening,
                     audioLevel: speechRecognizer.audioLevel,
                     onSingleTapDirector: {
@@ -171,7 +171,7 @@ extension ViewfinderScreen {
 
     internal func filterRollChip(_ preset: UserPresetDTO) -> some View {
         let isSelected = cameraEngine.activePresetID == preset.id
-            || (preset.recipe.isIdentity && cameraEngine.activePresetID == nil && activeCinemaLook == nil)
+            || (preset.recipe.isIdentity && cameraEngine.activePresetID == nil && viewModel.activeCinemaLook == nil)
         return Button {
             selectFilterPreset(preset)
         } label: {
@@ -236,7 +236,7 @@ extension ViewfinderScreen {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
-                showPhotosPicker = true
+                viewModel.showPhotosPicker = true
             } label: {
                 Label("从相册选照片修图", systemImage: "photo.on.rectangle")
             }
@@ -253,7 +253,7 @@ extension ViewfinderScreen {
 
     internal var thumbnailBox: some View {
         ZStack {
-            if let thumbnail = cachedGalleryThumbnail {
+            if let thumbnail = viewModel.cachedGalleryThumbnail {
                 Image(uiImage: thumbnail)
                     .resizable()
                     .scaledToFill()
@@ -273,11 +273,11 @@ extension ViewfinderScreen {
         )
     }
     internal var subjectLassoButton: some View {
-        let isHighlighted = isSubjectSelectionMode || lockedSubject != nil
+        let isHighlighted = viewModel.isSubjectSelectionMode || viewModel.lockedSubject != nil
         return Button {
-            if isSubjectSelectionMode {
+            if viewModel.isSubjectSelectionMode {
                 withAnimation(.snappy(duration: 0.18)) {
-                    isSubjectSelectionMode = false
+                    viewModel.isSubjectSelectionMode = false
                 }
             } else {
                 enterSubjectSelectionMode()
@@ -290,10 +290,10 @@ extension ViewfinderScreen {
                     .font(.system(size: 9, weight: .bold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isSubjectSelectionMode ? .black : (isHighlighted ? Color("AccentColor") : .white.opacity(0.90)))
+            .foregroundStyle(viewModel.isSubjectSelectionMode ? .black : (isHighlighted ? Color("AccentColor") : .white.opacity(0.90)))
             .frame(width: 40, height: 38)
             .background(
-                isSubjectSelectionMode
+                viewModel.isSubjectSelectionMode
                     ? Color("AccentColor")
                     : (isHighlighted ? Color("AccentColor").opacity(0.24) : Color.white.opacity(0.12)),
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -312,7 +312,7 @@ extension ViewfinderScreen {
         }
         .buttonStyle(.plain)
         .disabled(cameraEngine.authorizationStatus == .denied || cameraEngine.authorizationStatus == .restricted)
-        .accessibilityLabel(isSubjectSelectionMode ? "取消圈选主角" : "圈选拍摄主角")
+        .accessibilityLabel(viewModel.isSubjectSelectionMode ? "取消圈选主角" : "圈选拍摄主角")
     }
     internal var filterIntensitySliderBar: some View {
         HStack(spacing: 10) {

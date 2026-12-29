@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Combine
 import Foundation
+import FuguangCore
 @preconcurrency import Speech
 
 // MARK: - Supporting Types
@@ -96,14 +97,13 @@ public final class SpeechCommandRecognizer: ObservableObject {
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private let tapRequestLock = NSLock()
-    private nonisolated(unsafe) var tapRecognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private let tapRecognitionRequest = LockedState<SFSpeechAudioBufferRecognitionRequest?>(nil)
     private var isTapInstalled = false
     private var activeSessionToken = UUID()
     private var listenGeneration: UInt64 = 0
     private var recognitionRenewalTask: Task<Void, Never>?
     private var renewalTranscriptPrefix: String = ""
-    private nonisolated(unsafe) var audioObserverTokens: [NSObjectProtocol] = []
+    private let audioObserverTokens = LockedState<[NSObjectProtocol]>([])
 
     /// Safe auto-renewal interval (45s) staying cleanly below Apple's hard 60s `SFSpeechRecognizer` task limit.
     private static let studioRecognitionRenewalSeconds: Double = 45.0
@@ -128,7 +128,12 @@ public final class SpeechCommandRecognizer: ObservableObject {
     }
 
     deinit {
-        for token in audioObserverTokens {
+        let tokens = audioObserverTokens.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
     }
@@ -279,7 +284,11 @@ public final class SpeechCommandRecognizer: ObservableObject {
 
         guard activeFormat.sampleRate > 0, activeFormat.channelCount > 0 else {
             if !isStudioAudioSessionManaged {
-                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                do {
+                    try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                } catch {
+                    FuguangLog.warning("Audio session deactivation failed after invalid input format", error: error, category: .voice)
+                }
                 FuguangSoundEngine.shared.setSuppressedForSpeech(false)
             }
             let err = SpeechRecognizerError.invalidAudioInputFormat
@@ -479,7 +488,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
             }
         }
 
-        audioObserverTokens = [configToken, routeToken]
+        audioObserverTokens.withLock { $0 = [configToken, routeToken] }
     }
 
     // MARK: - Private Audio Teardown & RMS Helper
@@ -513,24 +522,24 @@ public final class SpeechCommandRecognizer: ObservableObject {
         recognitionTask = nil
 
         if deactivateSession && !isStudioAudioSessionManaged {
-            try? AVAudioSession.sharedInstance().setActive(
-                false,
-                options: .notifyOthersOnDeactivation
-            )
+            do {
+                try AVAudioSession.sharedInstance().setActive(
+                    false,
+                    options: .notifyOthersOnDeactivation
+                )
+            } catch {
+                FuguangLog.warning("Audio session deactivation failed during speech teardown", error: error, category: .voice)
+            }
             FuguangSoundEngine.shared.setSuppressedForSpeech(false)
         }
     }
 
     private nonisolated func setTapRecognitionRequest(_ request: SFSpeechAudioBufferRecognitionRequest?) {
-        tapRequestLock.lock()
-        tapRecognitionRequest = request
-        tapRequestLock.unlock()
+        tapRecognitionRequest.withLock { $0 = request }
     }
 
     private nonisolated func appendAudioBufferToActiveRequest(_ buffer: AVAudioPCMBuffer) {
-        tapRequestLock.lock()
-        let active = tapRecognitionRequest
-        tapRequestLock.unlock()
+        let active = tapRecognitionRequest.read { $0 }
         active?.append(buffer)
     }
 

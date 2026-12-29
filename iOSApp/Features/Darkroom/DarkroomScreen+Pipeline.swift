@@ -10,12 +10,12 @@ extension DarkroomScreen {
     // MARK: - Materialized Working Preview, Thumbnails, AI & Export Pipelines
 
     internal func applyDarkroomPreset(_ preset: UserPresetDTO) {
-        recipeHistory.append(activeRecipe)
-        redoHistory.removeAll()
-        selectedPresetID = preset.id
-        selectedPresetBaseRecipe = preset.recipe
-        filterStrength = 1.0
-        activeRecipe = preset.recipe
+        viewModel.recipeHistory.append(viewModel.activeRecipe)
+        viewModel.redoHistory.removeAll()
+        viewModel.selectedPresetID = preset.id
+        viewModel.selectedPresetBaseRecipe = preset.recipe
+        viewModel.filterStrength = 1.0
+        viewModel.activeRecipe = preset.recipe
         persistProjectSnapshot()
     }
 
@@ -37,13 +37,13 @@ extension DarkroomScreen {
                 virtualApertureBlurRadius: 0.0
             )
             let materialized = CIImage(cgImage: origCG)
-            workingBaseCIImage = materialized
-            originalPreviewImage = UIImage(cgImage: origCG)
+            viewModel.workingBaseCIImage = materialized
+            viewModel.originalPreviewImage = UIImage(cgImage: origCG)
             startRealFilterThumbnailGeneration(from: materialized)
         } catch {
             // Preserve EXIF orientation cleanly on fallback decode!
             if let orientedCI = CIImage(data: input.imageData, options: [.applyOrientationProperty: true]) {
-                workingBaseCIImage = orientedCI
+                viewModel.workingBaseCIImage = orientedCI
                 if let fallbackCG = try? await photoExporter.renderWorkingPreview(
                     baseImage: orientedCI,
                     recipe: .identity,
@@ -52,21 +52,21 @@ extension DarkroomScreen {
                     virtualApertureBlurRadius: 0.0
                 ) {
                     let materialized = CIImage(cgImage: fallbackCG)
-                    workingBaseCIImage = materialized
-                    originalPreviewImage = UIImage(cgImage: fallbackCG)
+                    viewModel.workingBaseCIImage = materialized
+                    viewModel.originalPreviewImage = UIImage(cgImage: fallbackCG)
                     startRealFilterThumbnailGeneration(from: materialized)
                 }
             } else if let fallback = UIImage(data: input.imageData) {
-                originalPreviewImage = fallback
+                viewModel.originalPreviewImage = fallback
             }
         }
 
         // 2. Offline Vision mask extraction on the materialized upright <=1800px working CIImage
-        if resolvedMasks == nil || resolvedMasks?.isEmpty == true {
-            if let ci = workingBaseCIImage {
-                let extracted = await visionMaskEngine.extractMasksAsync(from: ci)
+        if viewModel.resolvedMasks == nil || viewModel.resolvedMasks?.isEmpty == true {
+            if let ci = viewModel.workingBaseCIImage {
+                let extracted = await viewModel.visionMaskEngine.extractMasksAsync(from: ci)
                 if !extracted.isEmpty {
-                    resolvedMasks = extracted
+                    viewModel.resolvedMasks = extracted
                 }
             }
         }
@@ -78,12 +78,12 @@ extension DarkroomScreen {
     /// Generates actual 160px miniature previews of the current photo through every preset serially
     /// from ONE rasterized 160px CGImage (<120ms total, foreground-only, zero GPU contention).
     internal func startRealFilterThumbnailGeneration(from baseCIImage: CIImage) {
-        thumbnailTask?.cancel()
-        presetThumbnails = [:]
+        viewModel.thumbnailTask?.cancel()
+        viewModel.presetThumbnails = [:]
         let presetsSnapshot = persistenceStore.presets
         let exporter = photoExporter
 
-        thumbnailTask = Task { @MainActor in
+        viewModel.thumbnailTask = Task { @MainActor in
             guard scenePhase == .active else { return }
             let extent = baseCIImage.extent
             let longest = max(extent.width, extent.height, 1.0)
@@ -122,31 +122,31 @@ extension DarkroomScreen {
                     virtualApertureBlurRadius: 0.0
                 ) {
                     guard !Task.isCancelled, scenePhase == .active else { return }
-                    presetThumbnails[preset.id] = UIImage(cgImage: cg)
+                    viewModel.presetThumbnails[preset.id] = UIImage(cgImage: cg)
                 }
             }
         }
     }
 
     internal func schedulePreviewRender() {
-        renderTask?.cancel()
+        viewModel.renderTask?.cancel()
         guard scenePhase == .active else { return }
 
-        let currentRecipe = activeRecipe.clamped()
-        let masks = resolvedMasks
-        let baseCI = workingBaseCIImage
+        let currentRecipe = viewModel.activeRecipe.clamped()
+        let masks = viewModel.resolvedMasks
+        let baseCI = viewModel.workingBaseCIImage
         let imageData = input.imageData
         let isRAW = input.isRAW
         let depthData = input.depthDataImage
         let blur = input.virtualApertureBlurRadius
         let exporter = photoExporter
 
-        renderTask = Task { @MainActor in
+        viewModel.renderTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 35_000_000)
             guard !Task.isCancelled, scenePhase == .active else { return }
 
-            isRenderingPreview = true
-            defer { isRenderingPreview = false }
+            viewModel.isRenderingPreview = true
+            defer { viewModel.isRenderingPreview = false }
 
             do {
                 let cg: CGImage
@@ -170,10 +170,10 @@ extension DarkroomScreen {
                     )
                 }
                 guard !Task.isCancelled, scenePhase == .active else { return }
-                self.gradedPreviewImage = UIImage(cgImage: cg)
+                self.viewModel.gradedPreviewImage = UIImage(cgImage: cg)
             } catch {
                 guard !Task.isCancelled else { return }
-                self.errorBanner = error.localizedDescription
+                self.viewModel.errorBanner = error.localizedDescription
             }
         }
     }
@@ -190,24 +190,24 @@ extension DarkroomScreen {
             return
         }
 
-        contactSheetTask?.cancel()
-        contactSheetGeneration &+= 1
-        let myGen = contactSheetGeneration
-        isGeneratingContactSheet = true
+        viewModel.contactSheetTask?.cancel()
+        viewModel.contactSheetGeneration &+= 1
+        let myGen = viewModel.contactSheetGeneration
+        viewModel.isGeneratingContactSheet = true
         if showMasterContactSheet {
-            contactSheetImages = [:]
+            viewModel.contactSheetImages = [:]
         }
-        errorBanner = nil
+        viewModel.errorBanner = nil
         showMissingKeyPrompt = false
 
         let client = deepSeekClient
         let exporter = photoExporter
-        let baseCI = workingBaseCIImage
+        let baseCI = viewModel.workingBaseCIImage
         let rawImageData = input.imageData
         let isRAW = input.isRAW
         let telemetry = input.telemetry ?? CameraTelemetry()
-        let currentRecipe = activeRecipe.clamped()
-        let masks = resolvedMasks
+        let currentRecipe = viewModel.activeRecipe.clamped()
+        let masks = viewModel.resolvedMasks
         let depthData = input.depthDataImage
         let blur = input.virtualApertureBlurRadius
 
@@ -223,13 +223,13 @@ extension DarkroomScreen {
 
         let task = Task { @MainActor in
             defer {
-                if contactSheetGeneration == myGen {
-                    isGeneratingContactSheet = false
+                if viewModel.contactSheetGeneration == myGen {
+                    viewModel.isGeneratingContactSheet = false
                 }
             }
 
             await settings.syncClient(client)
-            guard !Task.isCancelled, contactSheetGeneration == myGen, scenePhase == .active else { return }
+            guard !Task.isCancelled, viewModel.contactSheetGeneration == myGen, scenePhase == .active else { return }
 
             let uploadBytes: Data
             if let baseCI,
@@ -239,7 +239,7 @@ extension DarkroomScreen {
                 uploadBytes = rawImageData
             }
 
-            guard !Task.isCancelled, contactSheetGeneration == myGen, scenePhase == .active else { return }
+            guard !Task.isCancelled, viewModel.contactSheetGeneration == myGen, scenePhase == .active else { return }
 
             do {
                 let sheet = try await client.generateMasterContactSheet(
@@ -248,10 +248,10 @@ extension DarkroomScreen {
                     masks: maskNames,
                     baseRecipe: currentRecipe
                 )
-                guard !Task.isCancelled, contactSheetGeneration == myGen, scenePhase == .active else { return }
+                guard !Task.isCancelled, viewModel.contactSheetGeneration == myGen, scenePhase == .active else { return }
 
-                contactSheetResult = sheet
-                contactSheetImages = [:]
+                viewModel.contactSheetResult = sheet
+                viewModel.contactSheetImages = [:]
                 showMasterContactSheet = true
 
                 // Render all 3 variants in parallel on GPU directly from already-materialized `workingBaseCIImage` (zero 48MP re-demosaic!)
@@ -297,46 +297,46 @@ extension DarkroomScreen {
                     }
 
                     for await (variantID, rendered) in group {
-                        guard !Task.isCancelled, contactSheetGeneration == myGen, scenePhase == .active else { return }
+                        guard !Task.isCancelled, viewModel.contactSheetGeneration == myGen, scenePhase == .active else { return }
                         if let rendered {
-                            contactSheetImages[variantID] = rendered
+                            viewModel.contactSheetImages[variantID] = rendered
                         }
                     }
                 }
             } catch let dsError as DeepSeekError where dsError == .cancelled {
                 // Cancelled cleanly
             } catch {
-                if contactSheetGeneration == myGen {
-                    errorBanner = error.localizedDescription
+                if viewModel.contactSheetGeneration == myGen {
+                    viewModel.errorBanner = error.localizedDescription
                 }
             }
         }
-        contactSheetTask = task
+        viewModel.contactSheetTask = task
         await task.value
     }
 
     internal func applyMasterPrintVariant(_ variant: MasterPrintVariant) {
-        recipeHistory.append(activeRecipe)
-        redoHistory.removeAll()
-        selectedPresetID = nil
-        selectedPresetBaseRecipe = nil
-        activeRecipe = variant.recipe.clamped()
+        viewModel.recipeHistory.append(viewModel.activeRecipe)
+        viewModel.redoHistory.removeAll()
+        viewModel.selectedPresetID = nil
+        viewModel.selectedPresetBaseRecipe = nil
+        viewModel.activeRecipe = variant.recipe.clamped()
         persistProjectSnapshot()
         showMasterContactSheet = false
         showToast("✓ 已选用「\(variant.title)」")
     }
 
     internal func exportMasterPrintVariantLossless(_ variant: MasterPrintVariant) async {
-        isExporting = true
-        errorBanner = nil
-        defer { isExporting = false }
+        viewModel.isExporting = true
+        viewModel.errorBanner = nil
+        defer { viewModel.isExporting = false }
 
         do {
             _ = try await photoExporter.saveAsNewCopy(
                 imageData: input.imageData,
                 isRAW: input.isRAW,
                 recipe: variant.recipe.clamped(),
-                masks: resolvedMasks,
+                masks: viewModel.resolvedMasks,
                 depthData: input.depthDataImage,
                 virtualApertureBlurRadius: input.virtualApertureBlurRadius,
                 format: .heic
@@ -354,9 +354,9 @@ extension DarkroomScreen {
                     showPhotosPermissionAlert = true
                 }
             }
-            errorBanner = exportError.localizedDescription
+            viewModel.errorBanner = exportError.localizedDescription
         } catch {
-            errorBanner = error.localizedDescription
+            viewModel.errorBanner = error.localizedDescription
         }
     }
 
@@ -371,26 +371,26 @@ extension DarkroomScreen {
             return
         }
 
-        isGeneratingAI = true
-        errorBanner = nil
+        viewModel.isGeneratingAI = true
+        viewModel.errorBanner = nil
         showMissingKeyPrompt = false
-        defer { isGeneratingAI = false }
+        defer { viewModel.isGeneratingAI = false }
 
         await settings.syncClient(deepSeekClient)
 
-        let priorHistory = chatHistory
+        let priorHistory = viewModel.chatHistory
         let hasCompletedInitialGrading = priorHistory.contains {
             $0.role == .assistant && $0.resultingRecipe != nil
         }
         let userTurn = ChatTurnDTO(role: .user, text: trimmed)
-        chatHistory.append(userTurn)
+        viewModel.chatHistory.append(userTurn)
 
         do {
             let newRecipe: ColorRecipe
             if !hasCompletedInitialGrading {
                 // Encode fast AI JPEG directly from materialized workingBaseCIImage (avoids re-decoding 75MB ProRAW!)
                 let uploadBytes: Data
-                if let baseCI = workingBaseCIImage,
+                if let baseCI = viewModel.workingBaseCIImage,
                    let encoded = try? await photoExporter.makeAIUploadJPEG(from: baseCI, preset: .darkroom) {
                     uploadBytes = encoded.jpegData
                 } else {
@@ -405,33 +405,33 @@ extension DarkroomScreen {
                 )
             } else {
                 newRecipe = try await deepSeekClient.refineColorRecipe(
-                    currentRecipe: activeRecipe,
+                    currentRecipe: viewModel.activeRecipe,
                     conversationHistory: priorHistory,
                     userIntent: trimmed,
                     enableThinking: settings.enableDarkroomThinking
                 )
             }
 
-            recipeHistory.append(activeRecipe)
-            redoHistory.removeAll()
-            selectedPresetID = nil
-            selectedPresetBaseRecipe = nil
-            activeRecipe = newRecipe.clamped()
+            viewModel.recipeHistory.append(viewModel.activeRecipe)
+            viewModel.redoHistory.removeAll()
+            viewModel.selectedPresetID = nil
+            viewModel.selectedPresetBaseRecipe = nil
+            viewModel.activeRecipe = newRecipe.clamped()
 
             let replyText = newRecipe.explanation.isEmpty
                 ? "已调整为「\(newRecipe.styleName)」。"
                 : newRecipe.explanation
-            chatHistory.append(
+            viewModel.chatHistory.append(
                 ChatTurnDTO(
                     role: .assistant,
                     text: replyText,
-                    resultingRecipe: activeRecipe
+                    resultingRecipe: viewModel.activeRecipe
                 )
             )
             persistProjectSnapshot()
         } catch {
-            chatHistory.removeAll { $0.id == userTurn.id }
-            errorBanner = error.localizedDescription
+            viewModel.chatHistory.removeAll { $0.id == userTurn.id }
+            viewModel.errorBanner = error.localizedDescription
         }
     }
 
@@ -454,11 +454,11 @@ extension DarkroomScreen {
                     if case .unauthorized = speechError {
                         showMicPermissionAlert = true
                     } else {
-                        errorBanner = speechError.localizedDescription
+                        viewModel.errorBanner = speechError.localizedDescription
                     }
                 } catch {
                     showVoiceOverlay = false
-                    errorBanner = error.localizedDescription
+                    viewModel.errorBanner = error.localizedDescription
                 }
             }
         }
@@ -466,53 +466,53 @@ extension DarkroomScreen {
 
 
     internal func attachPendingAssetLocalIDIfNeeded() async {
-        guard (activeAssetLocalID == nil || activeAssetLocalID?.isEmpty == true),
+        guard (viewModel.activeAssetLocalID == nil || viewModel.activeAssetLocalID?.isEmpty == true),
               let saveTask = input.pendingAssetSaveTask else {
             return
         }
         if let resolvedID = await saveTask.value, !resolvedID.isEmpty {
-            activeAssetLocalID = resolvedID
+            viewModel.activeAssetLocalID = resolvedID
         }
     }
 
     internal func exportNonDestructive() async {
         // Ensure any in-flight shutter save finishes before deciding whether to save a new original
-        if (activeAssetLocalID == nil || activeAssetLocalID?.isEmpty == true),
+        if (viewModel.activeAssetLocalID == nil || viewModel.activeAssetLocalID?.isEmpty == true),
            let saveTask = input.pendingAssetSaveTask {
             if let resolvedID = await saveTask.value, !resolvedID.isEmpty {
-                activeAssetLocalID = resolvedID
+                viewModel.activeAssetLocalID = resolvedID
             }
         }
 
         // Short-circuit unmodified originals already persisted in Apple Photos (avoids lossy 48MP re-encode!)
-        if activeRecipe.isIdentity, let existingID = activeAssetLocalID, !existingID.isEmpty, recipeHistory.isEmpty {
+        if viewModel.activeRecipe.isIdentity, let existingID = viewModel.activeAssetLocalID, !existingID.isEmpty, viewModel.recipeHistory.isEmpty {
             showToast("✓ 已保存原图在相册")
             return
         }
 
-        isExporting = true
-        errorBanner = nil
-        defer { isExporting = false }
+        viewModel.isExporting = true
+        viewModel.errorBanner = nil
+        defer { viewModel.isExporting = false }
 
         do {
             let localID: String
-            if let existingID = activeAssetLocalID, !existingID.isEmpty {
+            if let existingID = viewModel.activeAssetLocalID, !existingID.isEmpty {
                 localID = existingID
             } else {
                 localID = try await photoExporter.saveOriginalPhoto(
                     imageData: input.imageData,
                     isRAW: input.isRAW
                 )
-                activeAssetLocalID = localID
+                viewModel.activeAssetLocalID = localID
             }
 
-            if !activeRecipe.isIdentity || !recipeHistory.isEmpty {
+            if !viewModel.activeRecipe.isIdentity || !viewModel.recipeHistory.isEmpty {
                 _ = try await photoExporter.applyNonDestructiveEdit(
                     toAssetLocalID: localID,
                     sourceImageData: input.imageData,
                     isRAW: input.isRAW,
-                    recipe: activeRecipe,
-                    masks: resolvedMasks,
+                    recipe: viewModel.activeRecipe,
+                    masks: viewModel.resolvedMasks,
                     depthData: input.depthDataImage,
                     virtualApertureBlurRadius: input.virtualApertureBlurRadius
                 )
@@ -531,23 +531,23 @@ extension DarkroomScreen {
                     showPhotosPermissionAlert = true
                 }
             }
-            errorBanner = exportError.localizedDescription
+            viewModel.errorBanner = exportError.localizedDescription
         } catch {
-            errorBanner = error.localizedDescription
+            viewModel.errorBanner = error.localizedDescription
         }
     }
 
     internal func exportAsNewCopy(format: GradingExportFormat) async {
-        isExporting = true
-        errorBanner = nil
-        defer { isExporting = false }
+        viewModel.isExporting = true
+        viewModel.errorBanner = nil
+        defer { viewModel.isExporting = false }
 
         do {
             _ = try await photoExporter.saveAsNewCopy(
                 imageData: input.imageData,
                 isRAW: input.isRAW,
-                recipe: activeRecipe,
-                masks: resolvedMasks,
+                recipe: viewModel.activeRecipe,
+                masks: viewModel.resolvedMasks,
                 depthData: input.depthDataImage,
                 virtualApertureBlurRadius: input.virtualApertureBlurRadius,
                 format: format
@@ -565,17 +565,17 @@ extension DarkroomScreen {
                     showPhotosPermissionAlert = true
                 }
             }
-            errorBanner = exportError.localizedDescription
+            viewModel.errorBanner = exportError.localizedDescription
         } catch {
-            errorBanner = error.localizedDescription
+            viewModel.errorBanner = error.localizedDescription
         }
     }
 
     internal func saveCurrentRecipeAsPreset() {
         let name = presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = name.isEmpty ? "我的滤镜" : name
-        let thumbData = gradedPreviewImage?.jpegData(compressionQuality: 0.65)
-        var savedRecipe = activeRecipe.clamped()
+        let thumbData = viewModel.gradedPreviewImage?.jpegData(compressionQuality: 0.65)
+        var savedRecipe = viewModel.activeRecipe.clamped()
         savedRecipe.styleName = resolvedName
 
         let inheritedDNA: FilmDNARecipe? = savedRecipe.film.lutID.flatMap { lutID in
@@ -629,7 +629,7 @@ extension DarkroomScreen {
     }
 
     internal func persistProjectSnapshot() {
-        guard let assetID = activeAssetLocalID, !assetID.isEmpty else { return }
+        guard let assetID = viewModel.activeAssetLocalID, !assetID.isEmpty else { return }
         let existing = persistenceStore.fetchProject(phAssetLocalID: assetID)
         let dto = PhotoProjectDTO(
             id: existing?.id ?? input.id,
@@ -637,9 +637,9 @@ extension DarkroomScreen {
             createdAt: existing?.createdAt ?? Date(),
             updatedAt: Date(),
             telemetry: input.telemetry ?? existing?.telemetry,
-            currentRecipe: activeRecipe.clamped(),
-            recipeHistory: recipeHistory,
-            chatHistory: chatHistory
+            currentRecipe: viewModel.activeRecipe.clamped(),
+            recipeHistory: viewModel.recipeHistory,
+            chatHistory: viewModel.chatHistory
         )
         persistenceStore.saveProject(dto)
     }

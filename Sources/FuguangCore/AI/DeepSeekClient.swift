@@ -360,6 +360,8 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         urlRequest.httpBody = bodyData
 
+        let startedAt = Date()
+        let hostLabel = endpointURL.host ?? "custom"
         let data: Data
         let response: URLResponse
         do {
@@ -369,27 +371,45 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         } catch let error as DeepSeekError {
             throw error
         } catch is CancellationError {
+            FuguangLog.debug("DeepSeek request cancelled (\(hostLabel))", category: .network)
             throw DeepSeekError.cancelled
         } catch let urlError as URLError {
             switch urlError.code {
             case .cancelled:
+                FuguangLog.debug("DeepSeek URL request cancelled (\(hostLabel))", category: .network)
                 throw DeepSeekError.cancelled
             case .timedOut:
+                FuguangLog.warning(
+                    "DeepSeek request timed out after \(String(format: "%.1fs", timeout)) (\(hostLabel))",
+                    category: .network
+                )
                 throw DeepSeekError.timeout
             default:
+                FuguangLog.error("DeepSeek network error (\(hostLabel))", error: urlError, category: .network)
                 throw DeepSeekError.networkError(urlError.localizedDescription)
             }
         } catch {
+            FuguangLog.error("DeepSeek transport error (\(hostLabel))", error: error, category: .network)
             throw DeepSeekError.networkError(error.localizedDescription)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
+            FuguangLog.error("DeepSeek received non-HTTP response (\(hostLabel))", category: .network)
             throw DeepSeekError.networkError("Received non-HTTP response.")
         }
 
+        let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
         guard (200...299).contains(httpResponse.statusCode) else {
+            FuguangLog.warning(
+                "DeepSeek HTTP \(httpResponse.statusCode) (\(elapsedMs)ms, req: \(bodyData.count)B, resp: \(data.count)B)",
+                category: .network
+            )
             throw mapHTTPError(statusCode: httpResponse.statusCode, headers: httpResponse.allHeaderFields, body: data)
         }
+        FuguangLog.debug(
+            "DeepSeek HTTP \(httpResponse.statusCode) OK (\(elapsedMs)ms, req: \(bodyData.count)B, resp: \(data.count)B)",
+            category: .network
+        )
         return data
     }
 

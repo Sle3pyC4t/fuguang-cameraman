@@ -31,14 +31,14 @@ extension DarkroomScreen {
                 // V3.0 Hero Row: Glowing `✦ 一拍三境` ("洗出 3 张大师成片") + quick `对话微调` / `还原原图`
                 HStack(spacing: 8) {
                     Button {
-                        if let cached = contactSheetResult, !cached.variants.isEmpty, contactSheetImages.count == cached.variants.count {
+                        if let cached = viewModel.contactSheetResult, !cached.variants.isEmpty, viewModel.contactSheetImages.count == cached.variants.count {
                             showMasterContactSheet = true
                         } else {
                             Task { await generateAndPresentMasterContactSheet() }
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            if isGeneratingContactSheet {
+                            if viewModel.isGeneratingContactSheet {
                                 ProgressView()
                                     .scaleEffect(0.8)
                                     .tint(.black)
@@ -49,7 +49,7 @@ extension DarkroomScreen {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("✦ 一拍三境")
                                     .font(.subheadline.weight(.heavy))
-                                Text(contactSheetResult != nil ? "查看 3 张大师印相灯箱" : "洗出 3 张大师成片")
+                                Text(viewModel.contactSheetResult != nil ? "查看 3 张大师印相灯箱" : "洗出 3 张大师成片")
                                     .font(.system(size: 10, weight: .semibold))
                                     .opacity(0.78)
                             }
@@ -69,7 +69,7 @@ extension DarkroomScreen {
                         .shadow(color: Color("AccentColor").opacity(0.32), radius: 7, y: 2)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isGeneratingContactSheet || isGeneratingAI)
+                    .disabled(viewModel.isGeneratingContactSheet || viewModel.isGeneratingAI)
 
                     Button {
                         withAnimation(.snappy) {
@@ -91,14 +91,14 @@ extension DarkroomScreen {
                     .buttonStyle(.plain)
                     .accessibilityLabel("打开对话与语音微调")
 
-                    if !activeRecipe.isIdentity {
+                    if !viewModel.activeRecipe.isIdentity {
                         Button {
-                            recipeHistory.append(activeRecipe)
-                            redoHistory.removeAll()
-                            activeRecipe = .identity
-                            selectedPresetID = UserPresetDTO.originalPresetID
-                            selectedPresetBaseRecipe = nil
-                            filterStrength = 1.0
+                            viewModel.recipeHistory.append(viewModel.activeRecipe)
+                            viewModel.redoHistory.removeAll()
+                            viewModel.activeRecipe = .identity
+                            viewModel.selectedPresetID = UserPresetDTO.originalPresetID
+                            viewModel.selectedPresetBaseRecipe = nil
+                            viewModel.filterStrength = 1.0
                             persistProjectSnapshot()
                         } label: {
                             Text("原图")
@@ -115,30 +115,30 @@ extension DarkroomScreen {
                 .padding(.top, 8)
 
                 // Filter intensity slider with Undo snapshot recording on drag begin/end
-                if let base = selectedPresetBaseRecipe, !base.isIdentity {
+                if let base = viewModel.selectedPresetBaseRecipe, !base.isIdentity {
                     HStack(spacing: 10) {
                         Text("滤镜浓淡")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white.opacity(0.75))
-                        Slider(value: $filterStrength, in: 0.0...1.0) { editing in
+                        Slider(value: $viewModel.filterStrength, in: 0.0...1.0) { editing in
                             if editing {
-                                if preFilterStrengthSnapshot == nil {
-                                    preFilterStrengthSnapshot = activeRecipe
+                                if viewModel.preFilterStrengthSnapshot == nil {
+                                    viewModel.preFilterStrengthSnapshot = viewModel.activeRecipe
                                 }
                             } else {
-                                if let snapshot = preFilterStrengthSnapshot, snapshot != activeRecipe {
-                                    recipeHistory.append(snapshot)
-                                    redoHistory.removeAll()
+                                if let snapshot = viewModel.preFilterStrengthSnapshot, snapshot != viewModel.activeRecipe {
+                                    viewModel.recipeHistory.append(snapshot)
+                                    viewModel.redoHistory.removeAll()
                                 }
-                                preFilterStrengthSnapshot = nil
+                                viewModel.preFilterStrengthSnapshot = nil
                                 persistProjectSnapshot()
                             }
                         }
                         .tint(Color("AccentColor"))
-                        .onChange(of: filterStrength) { _, newValue in
-                            activeRecipe = base.interpolated(strength: newValue)
+                        .onChange(of: viewModel.filterStrength) { _, newValue in
+                            viewModel.activeRecipe = base.interpolated(strength: newValue)
                         }
-                        Text("\(Int((filterStrength * 100).rounded()))%")
+                        Text("\(Int((viewModel.filterStrength * 100).rounded()))%")
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(Color("AccentColor"))
                             .frame(width: 38, alignment: .trailing)
@@ -150,15 +150,15 @@ extension DarkroomScreen {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(persistenceStore.presets) { preset in
-                            let isSelected = selectedPresetID == preset.id
-                                || (selectedPresetID == nil && preset.recipe.isIdentity && activeRecipe.isIdentity)
+                            let isSelected = viewModel.selectedPresetID == preset.id
+                                || (viewModel.selectedPresetID == nil && preset.recipe.isIdentity && viewModel.activeRecipe.isIdentity)
 
                             Button {
                                 applyDarkroomPreset(preset)
                             } label: {
                                 VStack(spacing: 6) {
                                     ZStack {
-                                        if let thumb = presetThumbnails[preset.id] {
+                                        if let thumb = viewModel.presetThumbnails[preset.id] {
                                             Image(uiImage: thumb)
                                                 .resizable()
                                                 .scaledToFill()
@@ -211,13 +211,13 @@ extension DarkroomScreen {
     // MARK: - Tab 2: AI 修图 (V3.0 Master Contact Sheet Hero + Optional Compact Chat/Voice Refinement)
 
     internal var aiDarkroomPanel: some View {
-        let shouldShowComposer = showAIChatComposer || !chatHistory.isEmpty
+        let shouldShowComposer = showAIChatComposer || !viewModel.chatHistory.isEmpty
         return VStack(spacing: 0) {
             if !shouldShowComposer {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 12) {
                         Button {
-                            if let cached = contactSheetResult, !cached.variants.isEmpty, contactSheetImages.count == cached.variants.count {
+                            if let cached = viewModel.contactSheetResult, !cached.variants.isEmpty, viewModel.contactSheetImages.count == cached.variants.count {
                                 showMasterContactSheet = true
                             } else {
                                 Task { await generateAndPresentMasterContactSheet() }
@@ -228,7 +228,7 @@ extension DarkroomScreen {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(Color.black.opacity(0.18))
                                         .frame(width: 44, height: 44)
-                                    if isGeneratingContactSheet {
+                                    if viewModel.isGeneratingContactSheet {
                                         ProgressView().tint(.black)
                                     } else {
                                         Image(systemName: "sparkles.rectangle.stack.fill")
@@ -252,7 +252,7 @@ extension DarkroomScreen {
                             .shadow(color: Color("AccentColor").opacity(0.30), radius: 8, y: 2)
                         }
                         .buttonStyle(.plain)
-                        .disabled(isGeneratingContactSheet || isGeneratingAI)
+                        .disabled(viewModel.isGeneratingContactSheet || viewModel.isGeneratingAI)
 
                         // Quick edit capsules + compact `微调` composer toggle
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -277,7 +277,7 @@ extension DarkroomScreen {
                                         )
                                     }
                                     .buttonStyle(.plain)
-                                    .disabled(isGeneratingAI || isGeneratingContactSheet)
+                                    .disabled(viewModel.isGeneratingAI || viewModel.isGeneratingContactSheet)
                                 }
 
                                 Button {
@@ -325,7 +325,7 @@ extension DarkroomScreen {
                             .background(Color("AccentColor"), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .disabled(isGeneratingContactSheet || isGeneratingAI)
+                        .disabled(viewModel.isGeneratingContactSheet || viewModel.isGeneratingAI)
 
                         ForEach(contextAwareCapsules, id: \.title) { capsule in
                             Button {
@@ -346,7 +346,7 @@ extension DarkroomScreen {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .disabled(isGeneratingAI || isGeneratingContactSheet)
+                            .disabled(viewModel.isGeneratingAI || viewModel.isGeneratingContactSheet)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -356,7 +356,7 @@ extension DarkroomScreen {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            if chatHistory.isEmpty {
+                            if viewModel.chatHistory.isEmpty {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("自由微调这张成片")
                                         .font(.caption.weight(.semibold))
@@ -369,7 +369,7 @@ extension DarkroomScreen {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                             } else {
-                                ForEach(chatHistory) { turn in
+                                ForEach(viewModel.chatHistory) { turn in
                                     chatBubble(turn)
                                         .id(turn.id)
                                 }
@@ -378,8 +378,8 @@ extension DarkroomScreen {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                     }
-                    .onChange(of: chatHistory.count) { _, _ in
-                        if let lastID = chatHistory.last?.id {
+                    .onChange(of: viewModel.chatHistory.count) { _, _ in
+                        if let lastID = viewModel.chatHistory.last?.id {
                             withAnimation {
                                 proxy.scrollTo(lastID, anchor: .bottom)
                             }
@@ -398,7 +398,7 @@ extension DarkroomScreen {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(isGeneratingAI || isGeneratingContactSheet)
+                    .disabled(viewModel.isGeneratingAI || viewModel.isGeneratingContactSheet)
                     .accessibilityLabel("语音修图")
 
                     TextField("比如：再亮一点、温柔日落感", text: $promptInput)
@@ -427,7 +427,7 @@ extension DarkroomScreen {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(isGeneratingAI || isGeneratingContactSheet || promptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(viewModel.isGeneratingAI || viewModel.isGeneratingContactSheet || promptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("发送修图指令")
                 }
                 .padding(.horizontal, 10)
@@ -494,7 +494,7 @@ extension DarkroomScreen {
             }
         }
 
-        if !(resolvedMasks?.isEmpty ?? true) {
+        if !(viewModel.resolvedMasks?.isEmpty ?? true) {
             capsules.append(QuickCapsule(
                 title: "人像更立体",
                 icon: "person.crop.rectangle",

@@ -135,59 +135,18 @@ public final class CameraEngine: NSObject, ObservableObject {
     internal nonisolated let videoOutput = AVCaptureVideoDataOutput()
     internal nonisolated let photoOutput = AVCapturePhotoOutput()
 
-    // Session-queue confined hardware references.
-    internal nonisolated(unsafe) var activeDevice: AVCaptureDevice?
-    internal nonisolated(unsafe) var activeVideoInput: AVCaptureDeviceInput?
-    internal nonisolated(unsafe) var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
-    internal nonisolated(unsafe) var isSessionConfigured = false
-    internal nonisolated(unsafe) var isPausedForOverlay = false
-    internal nonisolated(unsafe) var cachedPinnedPresets: [UserPresetDTO] = UserPresetDTO.builtInPresets
-    internal nonisolated(unsafe) var cachedSelectedPresetID: UUID? = UserPresetDTO.originalPresetID
-    internal nonisolated(unsafe) var cachedCaptureFormat: CapturePhotoFormat = .heif
-    internal nonisolated(unsafe) var cachedRecipe: ColorRecipe = .identity
-    internal nonisolated(unsafe) var cachedVirtualBlurRadius: Double = 0.0
-    internal nonisolated(unsafe) var cachedCameraPosition: AVCaptureDevice.Position = .back
-    internal nonisolated(unsafe) var cachedAEAFUserLocked: Bool = false
-    internal nonisolated(unsafe) var cachedMirrorFrontPhotos: Bool = true
-    internal nonisolated(unsafe) var cachedFlashMode: CameraFlashMode = .auto
-    internal nonisolated(unsafe) var cachedCaptureAspectRatio: CaptureAspectRatio = .ratio4x3
-    internal nonisolated(unsafe) var inFlightPhotoCaptures: [Int64: PhotoCaptureDelegateAdapter] = [:]
-    internal nonisolated(unsafe) var kvoObservations: [NSKeyValueObservation] = []
-
-    // Lock-protected state shared across sessionQueue, KVO callbacks, and analysisQueue (P1-7 fix).
-    internal let telemetryLock = NSLock()
-    internal nonisolated(unsafe) var protectedPhysicalOrientation: CameraInterfaceOrientation = .portrait
-    internal nonisolated(unsafe) var protectedCapabilities: CameraCapabilityProfile = .iPhone16Main
-    internal nonisolated(unsafe) var protectedMainCameraRawZoomFactor: Double = 1.0
-    internal nonisolated(unsafe) var latestTelemetry: CameraTelemetry = .neutral
-    internal nonisolated(unsafe) var latestHistogram: HistogramStats = .empty
-    internal nonisolated(unsafe) var lastTelemetryPublishTime: TimeInterval = 0
-    internal nonisolated(unsafe) var lockedBaselineMeanLuma: Float?
-    internal nonisolated(unsafe) var lockedIsManualExposure: Bool = false
-
-    // Single-slot gesture coalescing for 60–120Hz EV drag & pinch zoom so sessionQueue never backs up (#137).
-    internal let gestureCoalesceLock = NSLock()
-    internal nonisolated(unsafe) var pendingExposureBias: Float?
-    internal nonisolated(unsafe) var isExposureBiasFlushScheduled: Bool = false
-    internal nonisolated(unsafe) var pendingPinchScaleProduct: Double = 1.0
-    internal nonisolated(unsafe) var isPinchZoomFlushScheduled: Bool = false
-
-    internal let analysisLock = NSLock()
-    internal nonisolated(unsafe) var lastAnalysisTimestamp: TimeInterval = 0
-    internal nonisolated(unsafe) var isAnalysisInFlight: Bool = false
-    internal nonisolated(unsafe) var currentThermalTier: ThermalDegradationLevel = .none
-    internal nonisolated(unsafe) var shouldRunLiveMasks: Bool = false
-    internal nonisolated(unsafe) var isAppActiveForAnalysis: Bool = true
-    internal nonisolated(unsafe) var isAnalysisSuspendedFlag: Bool = false
-    internal nonisolated(unsafe) var isStudioThermalProfileActive: Bool = false
-    internal nonisolated(unsafe) var studioTargetFPS: Int = 60
+    // Lock-protected cross-queue runtime state boxes.
+    internal let sessionState = LockedState(SessionRuntimeState())
+    internal let telemetryState = LockedState(TelemetryCacheState())
+    internal let coalescingState = LockedState(ControlCoalescingState())
+    internal let analysisState = LockedState(AnalysisRuntimeState())
 
     /// Smooth 4Hz UI publish throttle matching SwiftUI `.numericText()` cadence (prevents digit overlap smear).
     internal nonisolated static let telemetryPublishIntervalSeconds: TimeInterval = 0.25
 
     internal let latestFrameStore = LatestFrameStore()
-    internal nonisolated(unsafe) var notificationTokens: [NSObjectProtocol] = []
-    internal nonisolated(unsafe) var highlightClearTask: Task<Void, Never>?
+    internal let lifecycleTokens = LockedState<[NSObjectProtocol]>([])
+    internal let highlightTaskState = LockedState<Task<Void, Never>?>(nil)
     internal var lastSilentRecoveryTimestamp: TimeInterval = 0
     internal var latestCaptureSequence: UInt64 = 0
     internal var latestCommittedCaptureSequence: UInt64 = 0
@@ -218,7 +177,7 @@ public final class CameraEngine: NSObject, ObservableObject {
         self.thermalDegradationLevel = initialTier
         self.shouldPauseAutoPatrol = initialTier >= .moderate
         self.isPreviewGradingSuspended = initialTier >= .severe
-        self.currentThermalTier = initialTier
+        self.analysisState.withLock { $0.currentThermalTier = initialTier }
 
         super.init()
 
@@ -229,11 +188,24 @@ public final class CameraEngine: NSObject, ObservableObject {
     }
 
     deinit {
-        highlightClearTask?.cancel()
-        for token in notificationTokens {
+        highlightTaskState.withLock { task in
+            task?.cancel()
+            task = nil
+        }
+        let tokens = lifecycleTokens.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
-        for observation in kvoObservations {
+        let observations = sessionState.withLock { state -> [NSKeyValueObservation] in
+            let copy = state.kvoObservations
+            state.kvoObservations = []
+            return copy
+        }
+        for observation in observations {
             observation.invalidate()
         }
     }
@@ -335,9 +307,7 @@ public final class CameraEngine: NSObject, ObservableObject {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         authorizationStatus = CameraAuthorizationStatus(avStatus: status)
 
-        analysisLock.lock()
-        isAppActiveForAnalysis = true
-        analysisLock.unlock()
+        analysisState.withLock { $0.isAppActiveForAnalysis = true }
 
         guard status == .authorized else {
             isSessionRunning = false
@@ -372,9 +342,7 @@ public final class CameraEngine: NSObject, ObservableObject {
 
     /// Suspends or resumes background 5fps GPU histogram & Vision mask analysis (e.g., while modal sheets are open) (#109 P1-17, #112 P0-B).
     public func setAnalysisSuspended(_ suspended: Bool) {
-        analysisLock.lock()
-        isAnalysisSuspendedFlag = suspended
-        analysisLock.unlock()
+        analysisState.withLock { $0.isAnalysisSuspendedFlag = suspended }
 
         if suspended {
             previewRenderer.updateMasks(nil)
@@ -394,10 +362,10 @@ public final class CameraEngine: NSObject, ObservableObject {
             effectiveFPS = requested
         }
 
-        analysisLock.lock()
-        isStudioThermalProfileActive = enteringStudio
-        studioTargetFPS = effectiveFPS
-        analysisLock.unlock()
+        analysisState.withLock { state in
+            state.isStudioThermalProfileActive = enteringStudio
+            state.studioTargetFPS = effectiveFPS
+        }
 
         previewRenderer.updateTargetFPS(effectiveFPS)
         updateLiveMaskDemand()
@@ -410,9 +378,7 @@ public final class CameraEngine: NSObject, ObservableObject {
     public func updatePhysicalOrientation(_ orientation: CameraInterfaceOrientation) {
         guard orientation != physicalOrientation else { return }
         physicalOrientation = orientation
-        telemetryLock.lock()
-        protectedPhysicalOrientation = orientation
-        telemetryLock.unlock()
+        telemetryState.withLock { $0.protectedPhysicalOrientation = orientation }
     }
 
     /// Backwards-compatible alias forwarding to lock-free `updatePhysicalOrientation(_:)`.
@@ -424,33 +390,23 @@ public final class CameraEngine: NSObject, ObservableObject {
     // MARK: - Thread-Safe Protected Telemetry Accessors (P1-7 Fix)
 
     internal nonisolated func getPhysicalOrientation() -> CameraInterfaceOrientation {
-        telemetryLock.lock()
-        defer { telemetryLock.unlock() }
-        return protectedPhysicalOrientation
+        telemetryState.read(\.protectedPhysicalOrientation)
     }
 
     internal nonisolated func getCachedCapabilities() -> CameraCapabilityProfile {
-        telemetryLock.lock()
-        defer { telemetryLock.unlock() }
-        return protectedCapabilities
+        telemetryState.read(\.protectedCapabilities)
     }
 
     internal nonisolated func setCachedCapabilities(_ caps: CameraCapabilityProfile) {
-        telemetryLock.lock()
-        protectedCapabilities = caps
-        telemetryLock.unlock()
+        telemetryState.withLock { $0.protectedCapabilities = caps }
     }
 
     internal nonisolated func getMainCameraRawZoomFactor() -> Double {
-        telemetryLock.lock()
-        defer { telemetryLock.unlock() }
-        return protectedMainCameraRawZoomFactor
+        telemetryState.read(\.protectedMainCameraRawZoomFactor)
     }
 
     internal nonisolated func setMainCameraRawZoomFactor(_ zoom: Double) {
-        telemetryLock.lock()
-        protectedMainCameraRawZoomFactor = max(zoom, 1.0)
-        telemetryLock.unlock()
+        telemetryState.withLock { $0.protectedMainCameraRawZoomFactor = max(zoom, 1.0) }
     }
 
 
@@ -535,9 +491,7 @@ public final class CameraEngine: NSObject, ObservableObject {
             guard let self = self else { return }
             self.sessionQueue.async { [weak self] in
                 guard let self = self, !self.cachedAEAFUserLocked else { return }
-                self.telemetryLock.lock()
-                let manualExp = self.lockedIsManualExposure
-                self.telemetryLock.unlock()
+                let manualExp = self.telemetryState.read(\.lockedIsManualExposure)
                 self.resetFocusAndExposureToContinuousAutoOnSessionQueue(
                     resetFocus: true,
                     resetExposure: !manualExp
@@ -560,10 +514,7 @@ public final class CameraEngine: NSObject, ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self = self else { return }
-            self.analysisLock.lock()
-            self.isAppActiveForAnalysis = false
-            self.analysisLock.unlock()
+            self?.analysisState.withLock { $0.isAppActiveForAnalysis = false }
         }
 
         let didBackgroundToken = center.addObserver(
@@ -571,10 +522,7 @@ public final class CameraEngine: NSObject, ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self = self else { return }
-            self.analysisLock.lock()
-            self.isAppActiveForAnalysis = false
-            self.analysisLock.unlock()
+            self?.analysisState.withLock { $0.isAppActiveForAnalysis = false }
         }
 
         let didBecomeActiveToken = center.addObserver(
@@ -582,22 +530,21 @@ public final class CameraEngine: NSObject, ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self = self else { return }
-            self.analysisLock.lock()
-            self.isAppActiveForAnalysis = true
-            self.analysisLock.unlock()
+            self?.analysisState.withLock { $0.isAppActiveForAnalysis = true }
         }
 
-        notificationTokens = [
-            thermalToken,
-            interruptedToken,
-            endedToken,
-            runtimeErrorToken,
-            subjectAreaToken,
-            willResignToken,
-            didBackgroundToken,
-            didBecomeActiveToken
-        ]
+        lifecycleTokens.withLock {
+            $0 = [
+                thermalToken,
+                interruptedToken,
+                endedToken,
+                runtimeErrorToken,
+                subjectAreaToken,
+                willResignToken,
+                didBackgroundToken,
+                didBecomeActiveToken
+            ]
+        }
     }
 
     internal func handleThermalStateChange(_ state: ProcessInfo.ThermalState) {
@@ -607,11 +554,10 @@ public final class CameraEngine: NSObject, ObservableObject {
         shouldPauseAutoPatrol = tier >= .moderate
         isPreviewGradingSuspended = tier >= .severe
 
-        analysisLock.lock()
-        currentThermalTier = tier
-        let studioActive = isStudioThermalProfileActive
-        let currentStudioFPS = studioTargetFPS
-        analysisLock.unlock()
+        let (studioActive, currentStudioFPS) = analysisState.withLock { analysis -> (Bool, Int) in
+            analysis.currentThermalTier = tier
+            return (analysis.isStudioThermalProfileActive, analysis.studioTargetFPS)
+        }
 
         if studioActive && tier >= .moderate {
             previewRenderer.updateTargetFPS(min(currentStudioFPS, 15))

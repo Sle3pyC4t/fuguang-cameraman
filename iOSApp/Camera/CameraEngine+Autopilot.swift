@@ -200,10 +200,10 @@ extension CameraEngine {
                 }
 
                 self.cachedVirtualBlurRadius = 0.0
-                self.telemetryLock.lock()
-                self.lockedBaselineMeanLuma = nil
-                self.lockedIsManualExposure = false
-                self.telemetryLock.unlock()
+                self.telemetryState.withLock { state in
+                    state.lockedBaselineMeanLuma = nil
+                    state.lockedIsManualExposure = false
+                }
 
                 continuation.resume()
             }
@@ -254,13 +254,14 @@ extension CameraEngine {
     }
 
     internal func pulseRecentlyAdjustedFields(_ fields: Set<TelemetryHighlightField>) {
-        highlightClearTask?.cancel()
+        highlightTaskState.withLock { $0?.cancel() }
         recentlyAIAdjustedFields = fields
-        highlightClearTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
             self?.recentlyAIAdjustedFields = []
         }
+        highlightTaskState.withLock { $0 = task }
     }
 
     internal func triggerSilentAmbientRecoveryIfNeeded() {
@@ -379,15 +380,15 @@ extension CameraEngine {
 
         cachedVirtualBlurRadius = plan.virtualBlurRadius
 
-        telemetryLock.lock()
-        if case .custom = plan.exposure {
-            lockedBaselineMeanLuma = latestHistogram.meanLuma > 0 ? latestHistogram.meanLuma : currentTelemetry.meanLuma
-            lockedIsManualExposure = true
-        } else {
-            lockedBaselineMeanLuma = nil
-            lockedIsManualExposure = false
+        telemetryState.withLock { state in
+            if case .custom = plan.exposure {
+                state.lockedBaselineMeanLuma = state.latestHistogram.meanLuma > 0 ? state.latestHistogram.meanLuma : currentTelemetry.meanLuma
+                state.lockedIsManualExposure = true
+            } else {
+                state.lockedBaselineMeanLuma = nil
+                state.lockedIsManualExposure = false
+            }
         }
-        telemetryLock.unlock()
 
         refreshCapabilitiesIfNeededOnSessionQueue(for: device)
         refreshEffectiveCaptureFormatOnSessionQueue()

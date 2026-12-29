@@ -136,6 +136,10 @@ public actor FuguangAgentRuntime {
             isRearCameraBlindMode: ctx.isRearCamera && ctx.role != .handheldPhotographer,
             latestHeardText: (trimmedGoal?.isEmpty == false) ? trimmedGoal : nil
         )
+        FuguangLog.info(
+            "Agent session started (role: \(ctx.role.rawValue), actuator: \(ctx.actuator), policy: \(ctx.policy.rawValue), rear: \(ctx.isRearCamera))",
+            category: .agent
+        )
         await publishSnapshot()
         launchLoop()
     }
@@ -313,6 +317,10 @@ public actor FuguangAgentRuntime {
             await refreshContextIntoSnapshot()
             snapshot.phase = .thinking
             await publishSnapshot()
+            FuguangLog.debug(
+                "Agent turn \(turnsInRun + 1)/\(config.maxTurnsPerRun) (thinking: \(nextStepNeedsThinking), messages: \(messages.count), visuals: \(liveVisuals.count))",
+                category: .agent
+            )
 
             let turn: AgentModelTurn
             do {
@@ -353,6 +361,11 @@ public actor FuguangAgentRuntime {
             for (idx, call) in turn.toolCalls.enumerated() {
                 if !isActive(gen) || !pendingBargeIns.isEmpty {
                     // Invariant 3: seal every remaining unexecuted `tool_call_id` before exiting or draining barge-in.
+                    let remainingCount = turn.toolCalls.count - idx
+                    FuguangLog.info(
+                        "Agent barge-in sealed \(remainingCount) unexecuted tool call(s) mid-batch",
+                        category: .agent
+                    )
                     for remaining in turn.toolCalls[idx...] {
                         messages.append(.tool(callID: remaining.id, content: compactJSON([
                             "ok": false, "status": "cancelled_by_user"
@@ -405,6 +418,10 @@ public actor FuguangAgentRuntime {
                 messages[record.messageIndex] = .user("[历史视觉帧 #\(record.sequence) 已归档：\(record.summary)\(roomNote)]")
             }
             liveVisuals.removeFirst(foldCount)
+            FuguangLog.info(
+                "Watermark compaction folded \(foldCount) visual frame(s); \(liveVisuals.count) live remaining",
+                category: .agent
+            )
         }
     }
 
@@ -487,6 +504,7 @@ public actor FuguangAgentRuntime {
         }
         let missing = calls.filter { !answered.contains($0.id) }
         guard !missing.isEmpty else { return }
+        FuguangLog.info("Sealed \(missing.count) orphan tool call(s) (status: \(status))", category: .agent)
         let insertAt = min(assistantIdx + 1 + answered.count, messages.count)
         for (offset, call) in missing.enumerated() {
             messages.insert(.tool(callID: call.id, content: compactJSON(["ok": false, "status": .string(status)])), at: insertAt + offset)
@@ -512,6 +530,11 @@ public actor FuguangAgentRuntime {
 
         if !isAuthError && consecutiveErrors < config.maxTransientRetries {
             consecutiveErrors += 1
+            FuguangLog.warning(
+                "Agent transient step error (retry \(consecutiveErrors)/\(config.maxTransientRetries))",
+                error: error,
+                category: .agent
+            )
             let calm = "网络卡了一下，等我两秒…"
             snapshot.latestSubtitle = calm
             await publishSnapshot()
@@ -523,6 +546,11 @@ public actor FuguangAgentRuntime {
         }
 
         // Preserve 100% of `capturedShots` and `shootPlan` cleanly in `.paused`.
+        FuguangLog.error(
+            "Agent paused after step error (preserved \(snapshot.capturedShots.count) shot(s))",
+            error: error,
+            category: .agent
+        )
         isPaused = true
         snapshot.latestSubtitle = friendly
         snapshot.lastToolSummary = friendly

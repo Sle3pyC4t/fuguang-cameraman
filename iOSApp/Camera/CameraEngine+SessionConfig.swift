@@ -62,6 +62,7 @@ extension CameraEngine {
             activeDevice = device
             rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         } catch {
+            FuguangLog.error("AVCaptureSession input configuration failed", error: error, category: .camera)
             publishErrorOnMain(CameraEngineError.configurationFailed(error.localizedDescription).localizedDescription)
             return false
         }
@@ -97,7 +98,7 @@ extension CameraEngine {
                 device.videoZoomFactor = initialRaw
                 device.unlockForConfiguration()
             } catch {
-                // Non-fatal; device retains default zoom factor.
+                FuguangLog.warning("Initial main-lens zoom lockForConfiguration failed", error: error, category: .camera)
             }
         }
 
@@ -424,7 +425,7 @@ extension CameraEngine {
             self?.handleDeviceTelemetryMutation(dev)
         }
 
-        kvoObservations = [
+        let observations = [
             device.observe(\.iso, options: [.new]) { dev, _ in handleUpdate(dev) },
             device.observe(\.exposureDuration, options: [.new]) { dev, _ in handleUpdate(dev) },
             device.observe(\.lensAperture, options: [.new]) { dev, _ in handleUpdate(dev) },
@@ -449,13 +450,18 @@ extension CameraEngine {
                 handleUpdate(dev)
             }
         ]
+        sessionState.withLock { $0.kvoObservations = observations }
     }
 
     internal nonisolated func detachKVOObservers() {
-        for observation in kvoObservations {
+        let observations = sessionState.withLock { state -> [NSKeyValueObservation] in
+            let copy = state.kvoObservations
+            state.kvoObservations = []
+            return copy
+        }
+        for observation in observations {
             observation.invalidate()
         }
-        kvoObservations.removeAll()
     }
 
     internal nonisolated func refreshCapabilitiesIfNeededOnSessionQueue(for device: AVCaptureDevice) {
@@ -477,16 +483,15 @@ extension CameraEngine {
 
     internal nonisolated func handleDeviceTelemetryMutation(_ device: AVCaptureDevice) {
         let now = ProcessInfo.processInfo.systemUptime
-        telemetryLock.lock()
-        let shouldPublish = (now - lastTelemetryPublishTime) >= Self.telemetryPublishIntervalSeconds
-        guard shouldPublish else {
-            telemetryLock.unlock()
+        guard let (hist, caps) = telemetryState.withLock({ state -> (HistogramStats, CameraCapabilityProfile)? in
+            guard (now - state.lastTelemetryPublishTime) >= Self.telemetryPublishIntervalSeconds else {
+                return nil
+            }
+            state.lastTelemetryPublishTime = now
+            return (state.latestHistogram, state.protectedCapabilities)
+        }) else {
             return
         }
-        lastTelemetryPublishTime = now
-        let hist = latestHistogram
-        let caps = protectedCapabilities
-        telemetryLock.unlock()
 
         let snapshot = snapshotHardwareTelemetry(
             from: device,
@@ -494,11 +499,10 @@ extension CameraEngine {
             histogram: hist
         )
 
-        telemetryLock.lock()
-        latestTelemetry = snapshot
-        let manualLocked = lockedIsManualExposure
-        let baselineLuma = lockedBaselineMeanLuma
-        telemetryLock.unlock()
+        let (manualLocked, baselineLuma) = telemetryState.withLock { state -> (Bool, Float?) in
+            state.latestTelemetry = snapshot
+            return (state.lockedIsManualExposure, state.lockedBaselineMeanLuma)
+        }
 
         let ambientShifted = computeAmbientLightShift(
             manualLocked: manualLocked,
@@ -528,12 +532,9 @@ extension CameraEngine {
         capabilities: CameraCapabilityProfile,
         histogram: HistogramStats? = nil
     ) -> CameraTelemetry {
-        let hist: HistogramStats
-        let mainRawZoom: Double
-        telemetryLock.lock()
-        hist = histogram ?? latestHistogram
-        mainRawZoom = protectedMainCameraRawZoomFactor
-        telemetryLock.unlock()
+        let (hist, mainRawZoom) = telemetryState.read { state in
+            (histogram ?? state.latestHistogram, state.protectedMainCameraRawZoomFactor)
+        }
 
         // P0-5 fix: guard `maxWhiteBalanceGain >= 1.0` before calling `temperatureAndTintValues(for:)`.
         let kelvinValue: Float
@@ -575,9 +576,7 @@ extension CameraEngine {
     }
 
     internal nonisolated func currentTelemetrySnapshot() -> CameraTelemetry {
-        telemetryLock.lock()
-        defer { telemetryLock.unlock() }
-        return latestTelemetry
+        telemetryState.read(\.latestTelemetry)
     }
 
     /// Detects ambient brightness shift > 2.5 EV while AI exposure override is locked (#43 silent recovery).

@@ -70,7 +70,24 @@ jobs:
             exit 1
           fi
 
-          echo "4. Checking zero stale Lumina brand references..."
+          echo "4. Checking zero as!/try! force casts & force tries in production Swift..."
+          FORCE_HITS=$(grep -rnE '\b(as|try)!' Sources/FuguangCore iOSApp || true)
+          if [ -n "$FORCE_HITS" ]; then
+            echo "ERROR: Disallowed as!/try! found in production code:"
+            echo "$FORCE_HITS"
+            exit 1
+          fi
+
+          echo "5. Checking nonisolated(unsafe) budget <= 12 across production Swift..."
+          UNSAFE_COUNT=$((grep -rn "nonisolated(unsafe)" Sources/FuguangCore iOSApp || true) | wc -l | tr -d ' ')
+          echo "nonisolated(unsafe) count: ${UNSAFE_COUNT} (budget <= 12)"
+          if [ "$UNSAFE_COUNT" -gt 12 ]; then
+            echo "ERROR: nonisolated(unsafe) count ${UNSAFE_COUNT} exceeds budget of 12!"
+            grep -rn "nonisolated(unsafe)" Sources/FuguangCore iOSApp
+            exit 1
+          fi
+
+          echo "6. Checking zero stale Lumina brand references..."
           STALE_BRAND=$(git grep -in "lumina" -- Package.swift Sources Tests iOSApp project.yml README.md DESIGN.md | grep -ivE '(luminan|illuminat|PhotoExporter\.swift:[0-9]+:.*"com\.lumina\.aicamera\.color-recipe")' || true)
           if [ -n "$STALE_BRAND" ]; then
             echo "ERROR: Stale Lumina brand references found:"
@@ -78,7 +95,7 @@ jobs:
             exit 1
           fi
 
-          echo "5. Checking FuguangCore strict concurrency build with warnings-as-errors..."
+          echo "7. Checking FuguangCore strict concurrency build with warnings-as-errors..."
           swift build --target FuguangCore -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
           echo "Engineering Quality Gate: ALL CHECKS PASSED!"
 

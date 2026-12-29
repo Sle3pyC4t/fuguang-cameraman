@@ -43,117 +43,30 @@ public struct ViewfinderScreen: View {
         case aiPhotographer = "AI 摄影师"
     }
 
-    internal enum SelfTimerDuration: Int, CaseIterable {
-        case off = 0
-        case three = 3
-        case ten = 10
+    internal typealias SelfTimerDuration = ViewfinderViewModel.SelfTimerDuration
+    internal typealias ActiveFullScreenCover = ViewfinderViewModel.ActiveFullScreenCover
+    internal typealias ActiveModalSheet = ViewfinderViewModel.ActiveModalSheet
 
-        var next: SelfTimerDuration {
-            switch self {
-            case .off: return .three
-            case .three: return .ten
-            case .ten: return .off
-            }
-        }
+    // Parent-owned business & session state (0Hz-idle — NEVER subscribes to MotionGuidanceTracker!)
+    @StateObject internal var viewModel = ViewfinderViewModel()
 
-        var badgeLabel: String? {
-            switch self {
-            case .off: return nil
-            case .three: return "3s"
-            case .ten: return "10s"
-            }
-        }
-    }
-
-    // Director, verification & slow-LTE concurrency guards
-    @State internal var isAnalyzingDirector: Bool = false
-    @State internal var isSlowNetworkAnalyzing: Bool = false
-    @State internal var slowNetworkHintTask: Task<Void, Never>?
-    @State internal var analysisGeneration: UInt64 = 0
-    @State internal var captureSequence: UInt64 = 0
-    @State internal var verificationGeneration: UInt64 = 0
-    @State internal var verificationRound: Int = 0
-    @State internal var verificationTask: Task<Void, Never>?
-    @State internal var smartZoomVerifyTask: Task<Void, Never>?
-    @State internal var autoSteadyOfflineBackoffUntil: Date?
-
-    // UI feedback, focus/EV & camera essentials state
-    @State internal var directorErrorToast: String?
-    @State internal var showMissingKeyBanner: Bool = false
-    @State internal var missingKeyDismissTask: Task<Void, Never>?
-    @State internal var showVoiceCommandOverlay: Bool = false
+    // Pure ephemeral view-local visual/gesture/alert UI state (9 @State vars total)
     @State internal var focusReticlePoint: CGPoint?
-    @State internal var focusReticleHideTask: Task<Void, Never>?
     @State internal var isAdjustingExposureDrag: Bool = false
     @State internal var interactiveExposureBias: Float = 0.0
     @State internal var shutterFlashOpacity: Double = 0.0
     @State internal var frontScreenFlashOpacity: Double = 0.0
-    @State internal var selfTimer: SelfTimerDuration = .off
-    @State internal var countdownRemaining: Int?
-    @State internal var countdownTask: Task<Void, Never>?
-
-    // Permission recovery alerts
     @State internal var showPhotosPermissionAlert: Bool = false
     @State internal var showMicPermissionAlert: Bool = false
-
-    // Inline filter intensity, Pro manual strip, V2.4 subject alignment & V3.0 Cinema/HiddenFrame/DNA state
     @State internal var showFilterIntensitySlider: Bool = false
     @State internal var showProApertureStrip: Bool = false
-    @State internal var isSubjectSelectionMode: Bool = false
-    @State internal var lockedSubject: UserSubjectSelection?
-    @State internal var lockedSubjectAnchor: MotionAttitudeSnapshot?
-    @State internal var detectedSubjectName: String?
-    @State internal var detectedSubjectBox: NormalizedRect?
-    @State internal var confirmedSubjectFlashToken: UUID = UUID()
-    @State internal var pendingCandidates: [SubjectCandidate] = []
-    @State internal var isLiveCinemaLookEnabled: Bool = true
-    @State internal var isLiveCinemaLookDismissedForScene: Bool = false
-    @State internal var activeCinemaLook: CinemaLookDirective?
-    @State internal var activeOpticalIntent: OpticalIntent?
-    @State internal var cinemaWhisperText: String?
-    @State internal var cinemaWhisperTask: Task<Void, Never>?
-    @State internal var activeHiddenFrame: HiddenFrameSuggestion?
-    @State internal var appCameraMode: FuguangMode = .freeShoot
-    @State internal var dismissedDockKitPrompt: Bool = false
-
-    internal enum ActiveFullScreenCover: Identifiable {
-        case darkroom(DarkroomSessionInput)
-        case burst
-
-        var id: String {
-            switch self {
-            case .darkroom(let input): return "darkroom-\(input.id.uuidString)"
-            case .burst: return "burst"
-            }
-        }
-    }
-
-    internal enum ActiveModalSheet: String, Identifiable {
-        case settings
-        case presetLibrary
-        case filmDNAExtractor
-
-        var id: String { rawValue }
-    }
-
-    // Cached gallery thumbnail (updated ONLY when lastCapturedPhoto.id changes — zero per-frame allocation!)
-    @State internal var cachedGalleryThumbnail: UIImage?
-    @State internal var latestSavedAsset: (photoID: UUID, localID: String)?
-    @State internal var pendingPhotoSave: (photoID: UUID, task: Task<String?, Never>)?
-    @State internal var presetLibrarySampleImage: UIImage?
-    @State internal var activeCover: ActiveFullScreenCover?
-    @State internal var pendingCover: ActiveFullScreenCover?
-    @State internal var activeSheet: ActiveModalSheet?
-    @State internal var pendingSheet: ActiveModalSheet?
-    @State internal var showPhotosPicker: Bool = false
-    @State internal var selectedPhotoPickerItem: PhotosPickerItem?
 
     internal var isPreviewPaused: Bool {
-        scenePhase != .active || activeCover != nil
+        scenePhase != .active || viewModel.activeCover != nil
     }
 
     internal var hasAnyModalSheet: Bool {
-        activeSheet != nil || showPhotosPicker
+        viewModel.activeSheet != nil || viewModel.showPhotosPicker
     }
 
     internal var isUserOnNeutralOrCinemaLook: Bool {
@@ -161,7 +74,7 @@ public struct ViewfinderScreen: View {
     }
 
     internal var isCameraCaptureReady: Bool {
-        activeCover == nil
+        viewModel.activeCover == nil
             && !hasAnyModalSheet
             && cameraEngine.isSessionRunning
             && cameraEngine.authorizationStatus == .authorized
@@ -169,7 +82,7 @@ public struct ViewfinderScreen: View {
 
     internal var shouldKeepScreenAwake: Bool {
         scenePhase == .active
-            && activeCover == nil
+            && viewModel.activeCover == nil
             && !hasAnyModalSheet
             && cameraEngine.authorizationStatus == .authorized
             && !cameraEngine.isSessionInterrupted
@@ -177,32 +90,32 @@ public struct ViewfinderScreen: View {
     }
 
     internal var shouldAutoSteadyRun: Bool {
-        appCameraMode == .freeShoot
+        viewModel.appCameraMode == .freeShoot
             && settings.isAutoGuidanceEnabled
             && settings.hasAPIKey
             && scenePhase == .active
-            && activeCover == nil
+            && viewModel.activeCover == nil
             && !hasAnyModalSheet
             && cameraEngine.isSessionRunning
             && !cameraEngine.shouldPauseAutoPatrol
             && !cameraEngine.isCapturingPhoto
             && !cameraEngine.isCapturingBurst
-            && countdownRemaining == nil
+            && viewModel.countdownRemaining == nil
             && !speechRecognizer.isListening
     }
 
     internal var activeSubjectLabel: String? {
-        if let name = detectedSubjectName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        if let name = viewModel.detectedSubjectName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
-        if let name = lockedSubject?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        if let name = viewModel.lockedSubject?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
         return nil
     }
 
     internal var isSubjectInteractionActive: Bool {
-        isSubjectSelectionMode || !pendingCandidates.isEmpty
+        viewModel.isSubjectSelectionMode || !viewModel.pendingCandidates.isEmpty
     }
 
     internal var iconRotationAngle: Angle {
@@ -270,7 +183,7 @@ public struct ViewfinderScreen: View {
             } message: {
                 Text("请在「设置 → 扶光」中开启麦克风和语音识别权限，即可按住说话指挥相机。")
             }
-            .sheet(item: $activeSheet, onDismiss: {
+            .sheet(item: $viewModel.activeSheet, onDismiss: {
                 promotePendingSheetIfNeeded()
             }) { sheet in
                 switch sheet {
@@ -285,7 +198,7 @@ public struct ViewfinderScreen: View {
                     PresetLibraryView(
                         presets: persistenceStore.presets,
                         activePresetID: cameraEngine.activePresetID,
-                        previewSampleImage: presetLibrarySampleImage,
+                        previewSampleImage: viewModel.presetLibrarySampleImage,
                         onSelectPreset: { preset in
                             selectFilterPreset(preset)
                         },
@@ -304,8 +217,8 @@ public struct ViewfinderScreen: View {
                         },
                         onDeletePreset: { preset in
                             if cameraEngine.activePresetID == preset.id {
-                                activeCinemaLook = nil
-                                activeOpticalIntent = nil
+                                viewModel.activeCinemaLook = nil
+                                viewModel.activeOpticalIntent = nil
                                 showFilterIntensitySlider = false
                                 cameraEngine.animateLivePreviewRecipe(
                                     to: .identity,
@@ -332,7 +245,7 @@ public struct ViewfinderScreen: View {
                         settings: settings,
                         persistenceStore: persistenceStore,
                         deepSeekClient: deepSeekClient,
-                        samplePreviewImage: presetLibrarySampleImage,
+                        samplePreviewImage: viewModel.presetLibrarySampleImage,
                         onOpenSettings: {
                             presentModalSheet(.settings)
                         },
@@ -343,7 +256,7 @@ public struct ViewfinderScreen: View {
                     .presentationDetents([.large])
                 }
             }
-            .fullScreenCover(item: $activeCover, onDismiss: {
+            .fullScreenCover(item: $viewModel.activeCover, onDismiss: {
                 promotePendingCoverIfNeeded()
             }) { cover in
                 switch cover {
@@ -359,12 +272,12 @@ public struct ViewfinderScreen: View {
                         persistenceStore: persistenceStore,
                         burstFrames: cameraEngine.burstBuffer,
                         onOpenBurstPicker: {
-                            pendingCover = .burst
-                            activeCover = nil
+                            viewModel.pendingCover = .burst
+                            viewModel.activeCover = nil
                         },
                         onReplacePhoto: { replacement in
-                            pendingCover = .darkroom(replacement)
-                            activeCover = nil
+                            viewModel.pendingCover = .darkroom(replacement)
+                            viewModel.activeCover = nil
                         }
                     )
                 case .burst:
@@ -375,12 +288,12 @@ public struct ViewfinderScreen: View {
                         photoExporter: photoExporter,
                         onKeepWinner: { winner, savedLocalID in
                             if let savedLocalID {
-                                latestSavedAsset = (photoID: winner.id, localID: savedLocalID)
+                                viewModel.latestSavedAsset = (photoID: winner.id, localID: savedLocalID)
                             }
                             if let cg = winner.previewCGImage {
-                                cachedGalleryThumbnail = UIImage(cgImage: cg)
+                                viewModel.cachedGalleryThumbnail = UIImage(cgImage: cg)
                             } else if let img = UIImage(data: winner.imageData) {
-                                cachedGalleryThumbnail = img
+                                viewModel.cachedGalleryThumbnail = img
                             }
                             let existing = savedLocalID.flatMap { persistenceStore.fetchProject(phAssetLocalID: $0) }
                             let nextInput = DarkroomSessionInput.fromCapturedPhoto(
@@ -389,7 +302,7 @@ public struct ViewfinderScreen: View {
                                 existingProject: existing
                             )
                             cameraEngine.clearBurstBuffer()
-                            pendingCover = .darkroom(nextInput)
+                            viewModel.pendingCover = .darkroom(nextInput)
                         },
                         onDiscardAll: {
                             cameraEngine.clearBurstBuffer()
@@ -405,7 +318,7 @@ public struct ViewfinderScreen: View {
 
             // ONE lean Portrait VStack — MTKView NEVER rebuilds or resizes on physical rotation OR V4.0 mode switch!
             VStack(spacing: 0) {
-                if appCameraMode == .freeShoot && !cameraEngine.isCameraControlsFullscreen {
+                if viewModel.appCameraMode == .freeShoot && !cameraEngine.isCameraControlsFullscreen {
                     topBar
                 }
 
@@ -414,7 +327,7 @@ public struct ViewfinderScreen: View {
                     .padding(.horizontal, 4)
 
                 if !cameraEngine.isCameraControlsFullscreen {
-                    if appCameraMode == .freeShoot {
+                    if viewModel.appCameraMode == .freeShoot {
                         bottomControlDeck
                     }
                     cameraModeSwitchStrip
@@ -433,7 +346,7 @@ public struct ViewfinderScreen: View {
         .preferredColorScheme(.dark)
         .onCameraCaptureEvent(isEnabled: isCameraCaptureReady) { event in
             guard event.phase == .ended else { return }
-            if appCameraMode == .aiPhotographer {
+            if viewModel.appCameraMode == .aiPhotographer {
                 Task { await agentViewModel.togglePauseResume() }
             } else {
                 triggerSingleCapture()
@@ -455,7 +368,7 @@ public struct ViewfinderScreen: View {
                 triggerVisualVerification()
             }
             motionTracker.onAutoSteadyTrigger = {
-                if let backoff = autoSteadyOfflineBackoffUntil, Date() < backoff {
+                if let backoff = viewModel.autoSteadyOfflineBackoffUntil, Date() < backoff {
                     return
                 }
                 Task { await triggerDirectorAnalysis(userIntent: nil, selectedSubject: nil, silentOnMissingKey: true) }
@@ -463,14 +376,14 @@ public struct ViewfinderScreen: View {
             motionTracker.onPhysicalOrientationChanged = { _ in
                 focusReticlePoint = nil
                 isAdjustingExposureDrag = false
-                activeHiddenFrame = nil
+                viewModel.activeHiddenFrame = nil
                 clearSubjectAlignmentState()
                 cancelVerificationAndResetRound()
                 cancelInFlightDirectorAnalysis()
             }
             motionTracker.onSubjectAnchorExceededDrift = {
-                activeHiddenFrame = nil
-                isLiveCinemaLookDismissedForScene = false
+                viewModel.activeHiddenFrame = nil
+                viewModel.isLiveCinemaLookDismissedForScene = false
                 clearSubjectAlignmentState()
             }
             motionTracker.start()
@@ -485,9 +398,9 @@ public struct ViewfinderScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             cancelCountdown()
-            missingKeyDismissTask?.cancel()
-            focusReticleHideTask?.cancel()
-            cinemaWhisperTask?.cancel()
+            viewModel.missingKeyDismissTask?.cancel()
+            viewModel.focusReticleHideTask?.cancel()
+            viewModel.cinemaWhisperTask?.cancel()
             motionTracker.onReadyForVisualVerification = nil
             motionTracker.onAutoSteadyTrigger = nil
             motionTracker.onPhysicalOrientationChanged = nil
@@ -512,17 +425,17 @@ public struct ViewfinderScreen: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if appCameraMode == .aiPhotographer && (phase != .active || activeCover == nil) {
+            if viewModel.appCameraMode == .aiPhotographer && (phase != .active || viewModel.activeCover == nil) {
                 Task { await agentViewModel.handleScenePhaseChanged(phase) }
             }
             if phase == .active {
                 cameraEngine.ensureSessionActive()
-                if activeCover == nil {
+                if viewModel.activeCover == nil {
                     motionTracker.start()
                 }
             } else {
                 cancelCountdown()
-                activeHiddenFrame = nil
+                viewModel.activeHiddenFrame = nil
                 clearSubjectAlignmentState()
                 cancelVerificationAndResetRound()
                 cancelInFlightDirectorAnalysis()
@@ -530,7 +443,7 @@ public struct ViewfinderScreen: View {
                 motionTracker.stop()
             }
         }
-        .onChange(of: appCameraMode) { _, newMode in
+        .onChange(of: viewModel.appCameraMode) { _, newMode in
             handleCameraModeChanged(newMode)
         }
     }
@@ -540,24 +453,24 @@ public struct ViewfinderScreen: View {
             .onChange(of: isSubjectInteractionActive) { _, paused in
                 motionTracker.setAutoSteadyPaused(paused)
             }
-            .onChange(of: activeCover != nil) { _, hasCover in
+            .onChange(of: viewModel.activeCover != nil) { _, hasCover in
                 if hasCover {
                     cancelCountdown()
-                    activeHiddenFrame = nil
+                    viewModel.activeHiddenFrame = nil
                     clearSubjectAlignmentState()
                     cancelVerificationAndResetRound()
                     cancelInFlightDirectorAnalysis()
                     motionTracker.clearGuidance()
                     cameraEngine.pauseForOverlay()
                     motionTracker.stop()
-                    if appCameraMode == .aiPhotographer {
+                    if viewModel.appCameraMode == .aiPhotographer {
                         Task { await agentViewModel.handleScenePhaseChanged(.inactive) }
                     }
                 } else {
                     cameraEngine.resumeFromOverlay()
                     if scenePhase == .active {
                         motionTracker.start()
-                        if appCameraMode == .aiPhotographer {
+                        if viewModel.appCameraMode == .aiPhotographer {
                             Task { await agentViewModel.handleScenePhaseChanged(.active) }
                         }
                     }
@@ -594,8 +507,8 @@ public struct ViewfinderScreen: View {
             }
             .onChange(of: settings.hasAPIKey) { _, hasKey in
                 if hasKey {
-                    showMissingKeyBanner = false
-                    autoSteadyOfflineBackoffUntil = nil
+                    viewModel.showMissingKeyBanner = false
+                    viewModel.autoSteadyOfflineBackoffUntil = nil
                 }
             }
             .onChange(of: cameraEngine.capabilities.supportsProRAW) { _, _ in
@@ -603,7 +516,7 @@ public struct ViewfinderScreen: View {
             }
             .onChange(of: settings.directorMode) { _, newMode in
                 if newMode != .autoPatrol {
-                    activeHiddenFrame = nil
+                    viewModel.activeHiddenFrame = nil
                     resetLiveCinemaLookIfActive(markDismissedForScene: false)
                     clearSubjectAlignmentState()
                     cancelVerificationAndResetRound()
@@ -613,49 +526,36 @@ public struct ViewfinderScreen: View {
             }
             .onChange(of: cameraEngine.activePresetID) { _, newID in
                 // Yield Cinema Autopilot cleanly if preset changes externally (e.g. Camera Control wheel)
-                if activeCinemaLook != nil, let id = newID, id != UserPresetDTO.originalPresetID {
-                    activeCinemaLook = nil
-                    cinemaWhisperTask?.cancel()
-                    cinemaWhisperText = nil
+                if viewModel.activeCinemaLook != nil, let id = newID, id != UserPresetDTO.originalPresetID {
+                    viewModel.activeCinemaLook = nil
+                    viewModel.cinemaWhisperTask?.cancel()
+                    viewModel.cinemaWhisperText = nil
                 }
             }
             .photosPicker(
-                isPresented: $showPhotosPicker,
-                selection: $selectedPhotoPickerItem,
+                isPresented: $viewModel.showPhotosPicker,
+                selection: $viewModel.selectedPhotoPickerItem,
                 matching: .images,
                 photoLibrary: .shared()
             )
-            .onChange(of: selectedPhotoPickerItem) { _, newItem in
+            .onChange(of: viewModel.selectedPhotoPickerItem) { _, newItem in
                 guard let newItem else { return }
                 Task { await openPickedPhotoInDarkroom(newItem) }
             }
     }
     internal func presentModalSheet(_ sheet: ActiveModalSheet) {
-        if activeSheet == nil {
-            activeSheet = sheet
-        } else if activeSheet != sheet {
-            pendingSheet = sheet
-            activeSheet = nil
-        }
+        viewModel.presentModalSheet(sheet)
     }
 
     internal func promotePendingSheetIfNeeded() {
-        guard activeSheet == nil, let next = pendingSheet else { return }
-        pendingSheet = nil
-        activeSheet = next
+        viewModel.promotePendingSheetIfNeeded()
     }
+
     internal func presentFullScreenCover(_ cover: ActiveFullScreenCover) {
-        if activeCover == nil {
-            activeCover = cover
-        } else {
-            pendingCover = cover
-            activeCover = nil
-        }
+        viewModel.presentFullScreenCover(cover)
     }
 
     internal func promotePendingCoverIfNeeded() {
-        guard activeCover == nil, let next = pendingCover else { return }
-        pendingCover = nil
-        activeCover = next
+        viewModel.promotePendingCoverIfNeeded()
     }
 }

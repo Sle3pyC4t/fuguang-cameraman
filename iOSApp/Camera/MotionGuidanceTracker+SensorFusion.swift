@@ -15,8 +15,10 @@ extension MotionGuidanceTracker {
         let desired = stateMachine.hasActiveGuidance
             ? Self.activeGuidanceUpdateInterval
             : Self.idleUpdateInterval
-        if abs(motionManager.deviceMotionUpdateInterval - desired) > 1e-4 {
-            motionManager.deviceMotionUpdateInterval = desired
+        motionManagerState.withLock { manager in
+            if abs(manager.deviceMotionUpdateInterval - desired) > 1e-4 {
+                manager.deviceMotionUpdateInterval = desired
+            }
         }
     }
 
@@ -24,18 +26,15 @@ extension MotionGuidanceTracker {
         gravity: GravityVector3,
         now: Double
     ) -> (CameraInterfaceOrientation, Bool) {
-        orientationLock.lock()
-        let detected = physicalOrientationDetector.update(gravity: gravity, now: now)
-        protectedInterfaceOrientation = detected
-        let front = protectedIsFrontCamera
-        orientationLock.unlock()
-        return (detected, front)
+        orientationState.withLock { state in
+            let detected = state.physicalOrientationDetector.update(gravity: gravity, now: now)
+            state.protectedInterfaceOrientation = detected
+            return (detected, state.protectedIsFrontCamera)
+        }
     }
 
     internal nonisolated func currentSensorContextSnapshot() -> (CameraInterfaceOrientation, Bool) {
-        orientationLock.lock()
-        defer { orientationLock.unlock() }
-        return (protectedInterfaceOrientation, protectedIsFrontCamera)
+        orientationState.read { ($0.protectedInterfaceOrientation, $0.protectedIsFrontCamera) }
     }
 
     internal nonisolated static func extractOrientation(
@@ -256,14 +255,14 @@ extension MotionGuidanceTracker {
                 }
             }
             engine.stoppedHandler = { _ in }
-            hapticEngine = engine
+            hapticEngineState.withLock { $0 = engine }
         } catch {
-            hapticEngine = nil
+            hapticEngineState.withLock { $0 = nil }
         }
     }
 
     internal func restartHapticEngineIfNeeded() {
-        guard let engine = hapticEngine else { return }
+        guard let engine = hapticEngineState.read({ $0 }) else { return }
         try? engine.start()
     }
 
@@ -271,7 +270,7 @@ extension MotionGuidanceTracker {
     internal func triggerVerificationReadyTick() {
         guard hapticsEnabled else { return }
 
-        if let engine = hapticEngine, CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+        if let engine = hapticEngineState.read({ $0 }), CHHapticEngine.capabilitiesForHardware().supportsHaptics {
             do {
                 try engine.start()
                 let lightTap = CHHapticEvent(
@@ -304,7 +303,7 @@ extension MotionGuidanceTracker {
         guard (now - lastLockHapticTimestamp) >= Self.hapticCooldownSeconds else { return }
         lastLockHapticTimestamp = now
 
-        if let engine = hapticEngine, CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+        if let engine = hapticEngineState.read({ $0 }), CHHapticEngine.capabilitiesForHardware().supportsHaptics {
             do {
                 try engine.start()
                 let tap1 = CHHapticEvent(

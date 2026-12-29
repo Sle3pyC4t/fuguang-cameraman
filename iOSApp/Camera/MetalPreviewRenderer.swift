@@ -98,13 +98,12 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         weak var metalLayer: CAMetalLayer?
     }
 
-    internal nonisolated let stateLock = NSLock()
-    internal nonisolated(unsafe) var state = RenderState()
+    internal nonisolated let renderState = LockedState(RenderState())
 
     @MainActor internal weak var attachedView: MTKView?
     @MainActor internal var isAppActive: Bool = true
     @MainActor internal var isExternallyPaused: Bool = false
-    internal nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+    internal nonisolated let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
 
     public nonisolated init(gradingEngine: GradingEngine = .shared) {
         self.gradingEngine = gradingEngine
@@ -114,7 +113,12 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     }
 
     deinit {
-        for token in lifecycleObservers {
+        let tokens = lifecycleObservers.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
     }
@@ -138,9 +142,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
-            self.stateLock.lock()
-            self.state.isRenderingAllowed = false
-            self.stateLock.unlock()
+            self.renderState.withLock { $0.isRenderingAllowed = false }
             Task { @MainActor [weak self] in
                 self?.isAppActive = false
                 self?.syncViewPauseState()
@@ -153,9 +155,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
-            self.stateLock.lock()
-            self.state.isRenderingAllowed = false
-            self.stateLock.unlock()
+            self.renderState.withLock { $0.isRenderingAllowed = false }
             Task { @MainActor [weak self] in
                 self?.isAppActive = false
                 self?.syncViewPauseState()
@@ -173,19 +173,20 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             }
         }
 
-        lifecycleObservers = [resignToken, backgroundToken, activeToken]
+        lifecycleObservers.withLock { $0 = [resignToken, backgroundToken, activeToken] }
     }
 
     @MainActor
     internal func syncViewPauseState() {
         let allowed = isAppActive && !isExternallyPaused
-        stateLock.lock()
-        let changed = (state.isRenderingAllowed != allowed)
-        state.isRenderingAllowed = allowed
-        if allowed && changed {
-            state.stateDirty = true
+        let changed = renderState.withLock { state -> Bool in
+            let didChange = (state.isRenderingAllowed != allowed)
+            state.isRenderingAllowed = allowed
+            if allowed && didChange {
+                state.stateDirty = true
+            }
+            return didChange
         }
-        stateLock.unlock()
 
         // Keep MTKView's own CADisplayLink paused (off-main-thread metalRenderQueue drives CAMetalLayer directly)
         // and guard mutation so SwiftUI diffs never thrash CADisplayLink.
@@ -204,24 +205,24 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     public nonisolated func enqueueFrame(_ pixelBuffer: CVPixelBuffer) {
         let width = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
         let height = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
-        stateLock.lock()
-        state.latestPixelBuffer = pixelBuffer
-        if width > 0 && height > 0 {
-            let nextSize = CGSize(width: width, height: height)
-            if state.lastSourceSize != nextSize {
-                state.lastSourceSize = nextSize
-                state.stateDirty = true
-            }
-        }
-        state.frameSequence &+= 1
         let now = ProcessInfo.processInfo.systemUptime
-        let interval = state.minFrameIntervalSeconds
-        let withinCadence = (interval <= 0.0)
-            || state.stateDirty
-            || state.isTransitioningRecipe
-            || ((now - state.lastRenderUptime) >= interval)
-        let allowed = state.isRenderingAllowed && state.metalLayer != nil && withinCadence
-        stateLock.unlock()
+        let allowed = renderState.withLock { state -> Bool in
+            state.latestPixelBuffer = pixelBuffer
+            if width > 0 && height > 0 {
+                let nextSize = CGSize(width: width, height: height)
+                if state.lastSourceSize != nextSize {
+                    state.lastSourceSize = nextSize
+                    state.stateDirty = true
+                }
+            }
+            state.frameSequence &+= 1
+            let interval = state.minFrameIntervalSeconds
+            let withinCadence = (interval <= 0.0)
+                || state.stateDirty
+                || state.isTransitioningRecipe
+                || ((now - state.lastRenderUptime) >= interval)
+            return state.isRenderingAllowed && state.metalLayer != nil && withinCadence
+        }
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -233,25 +234,23 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     public nonisolated func updateTargetFPS(_ fps: Int) {
         let clamped = min(max(fps, 1), 60)
         let interval: TimeInterval = (clamped >= 60) ? 0.0 : (1.0 / Double(clamped))
-        stateLock.lock()
-        state.minFrameIntervalSeconds = interval
-        stateLock.unlock()
+        renderState.withLock { $0.minFrameIntervalSeconds = interval }
     }
 
     /// Updates live grading recipe immediately, cancelling any in-flight optical morph.
     public nonisolated func updateRecipe(_ recipe: ColorRecipe) {
         let sanitized = recipe.clamped()
-        stateLock.lock()
-        let wasTransitioning = state.isTransitioningRecipe
-        state.isTransitioningRecipe = false
-        state.transitionDuration = 0
-        let changed = wasTransitioning || (state.recipe != sanitized)
-        if changed {
-            state.recipe = sanitized
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let wasTransitioning = state.isTransitioningRecipe
+            state.isTransitioningRecipe = false
+            state.transitionDuration = 0
+            let changed = wasTransitioning || (state.recipe != sanitized)
+            if changed {
+                state.recipe = sanitized
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -271,32 +270,31 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         }
 
         let now = ProcessInfo.processInfo.systemUptime
-        stateLock.lock()
-        let currentVisual: ColorRecipe
-        if state.isTransitioningRecipe {
-            let elapsed = max(0.0, now - state.transitionStartTime)
-            let progress = min(max(elapsed / max(state.transitionDuration, 1e-4), 0.0), 1.0)
-            let inv = 1.0 - progress
-            let eased = 1.0 - (inv * inv * inv)
-            currentVisual = state.transitionFromRecipe.interpolated(to: state.transitionToRecipe, t: eased)
-        } else {
-            currentVisual = state.recipe
-        }
+        let allowed = renderState.withLock { state -> Bool in
+            let currentVisual: ColorRecipe
+            if state.isTransitioningRecipe {
+                let elapsed = max(0.0, now - state.transitionStartTime)
+                let progress = min(max(elapsed / max(state.transitionDuration, 1e-4), 0.0), 1.0)
+                let inv = 1.0 - progress
+                let eased = 1.0 - (inv * inv * inv)
+                currentVisual = state.transitionFromRecipe.interpolated(to: state.transitionToRecipe, t: eased)
+            } else {
+                currentVisual = state.recipe
+            }
 
-        if currentVisual == sanitized && !state.isTransitioningRecipe {
-            stateLock.unlock()
-            return
-        }
+            if currentVisual == sanitized && !state.isTransitioningRecipe {
+                return false
+            }
 
-        state.transitionFromRecipe = currentVisual
-        state.transitionToRecipe = sanitized
-        state.transitionStartTime = now
-        state.transitionDuration = min(duration, 2.0)
-        state.isTransitioningRecipe = true
-        state.recipe = currentVisual
-        state.stateDirty = true
-        let allowed = state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
+            state.transitionFromRecipe = currentVisual
+            state.transitionToRecipe = sanitized
+            state.transitionStartTime = now
+            state.transitionDuration = min(duration, 2.0)
+            state.isTransitioningRecipe = true
+            state.recipe = currentVisual
+            state.stateDirty = true
+            return state.isRenderingAllowed && state.metalLayer != nil
+        }
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -305,15 +303,15 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
     /// Updates semantic masks computed asynchronously at 5fps by `VisionMaskEngine`.
     public nonisolated func updateMasks(_ masks: SemanticMasks?) {
-        stateLock.lock()
-        let hadMasks = (state.masks != nil)
-        let hasMasks = (masks != nil)
-        state.masks = masks
-        if hadMasks || hasMasks {
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let hadMasks = (state.masks != nil)
+            let hasMasks = (masks != nil)
+            state.masks = masks
+            if hadMasks || hasMasks {
+                state.stateDirty = true
+            }
+            return (hadMasks || hasMasks) && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = (hadMasks || hasMasks) && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -323,14 +321,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     /// Updates virtual bokeh blur radius (non-zero when fixed-aperture lenses receive shallow-DoF commands).
     public nonisolated func updateVirtualApertureBlurRadius(_ radius: Double) {
         let clamped = radius.isFinite ? max(0.0, min(radius, 30.0)) : 0.0
-        stateLock.lock()
-        let changed = abs(state.virtualApertureBlurRadius - clamped) > 0.05
-        if changed {
-            state.virtualApertureBlurRadius = clamped
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let changed = abs(state.virtualApertureBlurRadius - clamped) > 0.05
+            if changed {
+                state.virtualApertureBlurRadius = clamped
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -339,14 +337,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
     /// Suspends live grading during `.critical` thermal state so preview degrades cleanly to passthrough.
     public nonisolated func updateGradingSuspended(_ suspended: Bool) {
-        stateLock.lock()
-        let changed = (state.isGradingSuspended != suspended)
-        if changed {
-            state.isGradingSuspended = suspended
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let changed = (state.isGradingSuspended != suspended)
+            if changed {
+                state.isGradingSuspended = suspended
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -355,14 +353,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
     /// Mirrors horizontal presentation for the front-facing camera.
     public nonisolated func updateMirrored(_ mirrored: Bool) {
-        stateLock.lock()
-        let changed = (state.isMirrored != mirrored)
-        if changed {
-            state.isMirrored = mirrored
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let changed = (state.isMirrored != mirrored)
+            if changed {
+                state.isMirrored = mirrored
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -371,14 +369,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
     /// Updates aspect-fill / aspect-fit framing mode.
     public nonisolated func updateContentMode(_ contentMode: PreviewContentMode) {
-        stateLock.lock()
-        let changed = (state.contentMode != contentMode)
-        if changed {
-            state.contentMode = contentMode
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let changed = (state.contentMode != contentMode)
+            if changed {
+                state.contentMode = contentMode
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -393,19 +391,19 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         isGradingSuspended: Bool,
         isMirrored: Bool
     ) {
-        stateLock.lock()
-        state.isTransitioningRecipe = false
-        state.transitionDuration = 0
-        state.recipe = recipe.clamped()
-        state.masks = masks
-        state.virtualApertureBlurRadius = virtualApertureBlurRadius.isFinite
-            ? max(0.0, min(virtualApertureBlurRadius, 30.0))
-            : 0.0
-        state.isGradingSuspended = isGradingSuspended
-        state.isMirrored = isMirrored
-        state.stateDirty = true
-        let allowed = state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
+        let allowed = renderState.withLock { state -> Bool in
+            state.isTransitioningRecipe = false
+            state.transitionDuration = 0
+            state.recipe = recipe.clamped()
+            state.masks = masks
+            state.virtualApertureBlurRadius = virtualApertureBlurRadius.isFinite
+                ? max(0.0, min(virtualApertureBlurRadius, 30.0))
+                : 0.0
+            state.isGradingSuspended = isGradingSuspended
+            state.isMirrored = isMirrored
+            state.stateDirty = true
+            return state.isRenderingAllowed && state.metalLayer != nil
+        }
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -443,12 +441,13 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         }
 
         let allowed = isAppActive && !isExternallyPaused
-        stateLock.lock()
-        state.metalLayer = metalLayer
-        state.drawableSize = view.drawableSize
-        state.isRenderingAllowed = allowed
-        state.stateDirty = true
-        stateLock.unlock()
+        let drawableSize = view.drawableSize
+        renderState.withLock { state in
+            state.metalLayer = metalLayer
+            state.drawableSize = drawableSize
+            state.isRenderingAllowed = allowed
+            state.stateDirty = true
+        }
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -460,12 +459,13 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         if attachedView === view {
             attachedView = nil
         }
-        stateLock.lock()
-        if let layer = view.layer as? CAMetalLayer, state.metalLayer === layer {
-            state.metalLayer = nil
+        let viewLayer = view.layer as? CAMetalLayer
+        renderState.withLock { state in
+            if let layer = viewLayer, state.metalLayer === layer {
+                state.metalLayer = nil
+            }
+            state.isRenderingAllowed = false
         }
-        state.isRenderingAllowed = false
-        stateLock.unlock()
         view.isPaused = true
         view.delegate = nil
     }
@@ -473,14 +473,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     @MainActor
     public func syncDrawableSizeIfNeeded(_ size: CGSize) {
         guard size.width > 1, size.height > 1 else { return }
-        stateLock.lock()
-        let changed = (state.drawableSize != size)
-        if changed {
-            state.drawableSize = size
-            state.stateDirty = true
+        let allowed = renderState.withLock { state -> Bool in
+            let changed = (state.drawableSize != size)
+            if changed {
+                state.drawableSize = size
+                state.stateDirty = true
+            }
+            return changed && state.isRenderingAllowed && state.metalLayer != nil
         }
-        let allowed = changed && state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
 
         if allowed {
             scheduleRenderIfNeeded()
@@ -490,11 +490,11 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     // MARK: - MTKViewDelegate
 
     public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        stateLock.lock()
-        state.drawableSize = size
-        state.stateDirty = true
-        let allowed = state.isRenderingAllowed && state.metalLayer != nil
-        stateLock.unlock()
+        let allowed = renderState.withLock { state -> Bool in
+            state.drawableSize = size
+            state.stateDirty = true
+            return state.isRenderingAllowed && state.metalLayer != nil
+        }
 
         if allowed && size.width > 1 && size.height > 1 {
             scheduleRenderIfNeeded()

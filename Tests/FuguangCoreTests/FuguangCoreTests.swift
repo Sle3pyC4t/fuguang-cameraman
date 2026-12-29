@@ -29,8 +29,16 @@ final class FuguangCoreTests: XCTestCase {
         await assertSuitePassed(id: "film_dna")
     }
 
-    func testDirectorAISuite() async {
-        await assertSuitePassed(id: "director_ai")
+    func testDirectorCoreAISuite() async {
+        await assertSuitePassed(id: "director_core_ai")
+    }
+
+    func testDirectorSubjectAISuite() async {
+        await assertSuitePassed(id: "director_subject_ai")
+    }
+
+    func testDirectorPhysicsGuardsSuite() async {
+        await assertSuitePassed(id: "director_physics_ai")
     }
 
     func testCreativeAISuite() async {
@@ -39,6 +47,10 @@ final class FuguangCoreTests: XCTestCase {
 
     func testAgentRuntimeSuite() async {
         await assertSuitePassed(id: "agent_runtime")
+    }
+
+    func testDiagnosticsAndHardwareMathSuite() async {
+        await assertSuitePassed(id: "diagnostics_hardware_math")
     }
 
     // MARK: - Bridge Helper

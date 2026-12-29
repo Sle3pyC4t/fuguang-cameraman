@@ -14,7 +14,7 @@ extension DarkroomScreen {
             ZStack {
                 Color.black
 
-                let displayImage = isComparingOriginal ? originalPreviewImage : (gradedPreviewImage ?? originalPreviewImage)
+                let displayImage = isComparingOriginal ? viewModel.originalPreviewImage : (viewModel.gradedPreviewImage ?? viewModel.originalPreviewImage)
                 if let displayImage {
                     Image(uiImage: displayImage)
                         .resizable()
@@ -54,19 +54,19 @@ extension DarkroomScreen {
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5)
                                 .background(Color("AccentColor"), in: Capsule())
-                        } else if !recipeHistory.isEmpty || !redoHistory.isEmpty {
+                        } else if !viewModel.recipeHistory.isEmpty || !viewModel.redoHistory.isEmpty {
                             HStack(spacing: 2) {
                                 Button {
                                     undoRecipe()
                                 } label: {
                                     Image(systemName: "arrow.uturn.backward")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(recipeHistory.isEmpty ? .white.opacity(0.32) : .white)
+                                        .foregroundStyle(viewModel.recipeHistory.isEmpty ? .white.opacity(0.32) : .white)
                                         .frame(width: 40, height: 36)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(recipeHistory.isEmpty)
+                                .disabled(viewModel.recipeHistory.isEmpty)
                                 .accessibilityLabel("撤销")
 
                                 Rectangle()
@@ -78,12 +78,12 @@ extension DarkroomScreen {
                                 } label: {
                                     Image(systemName: "arrow.uturn.forward")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(redoHistory.isEmpty ? .white.opacity(0.32) : .white)
+                                        .foregroundStyle(viewModel.redoHistory.isEmpty ? .white.opacity(0.32) : .white)
                                         .frame(width: 40, height: 36)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(redoHistory.isEmpty)
+                                .disabled(viewModel.redoHistory.isEmpty)
                                 .accessibilityLabel("重做")
                             }
                             .background(.black.opacity(0.62), in: Capsule())
@@ -92,12 +92,12 @@ extension DarkroomScreen {
 
                         Spacer()
 
-                        if isRenderingPreview || isGeneratingAI || isGeneratingContactSheet {
+                        if viewModel.isRenderingPreview || viewModel.isGeneratingAI || viewModel.isGeneratingContactSheet {
                             HStack(spacing: 6) {
                                 ProgressView()
                                     .scaleEffect(0.75)
                                     .tint(Color("AccentColor"))
-                                Text(isGeneratingContactSheet ? "正在洗出三张大师样片…" : (isGeneratingAI ? "AI 修图中…" : "更新中…"))
+                                Text(viewModel.isGeneratingContactSheet ? "正在洗出三张大师样片…" : (viewModel.isGeneratingAI ? "AI 修图中…" : "更新中…"))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(.white)
                             }
@@ -155,8 +155,8 @@ extension DarkroomScreen {
                         .padding(.bottom, 8)
                     }
 
-                    if let statusToast {
-                        Text(statusToast)
+                    if let toastMessage = viewModel.statusToast {
+                        Text(toastMessage)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 13)
@@ -165,14 +165,14 @@ extension DarkroomScreen {
                             .padding(.bottom, 8)
                     }
 
-                    if let errorBanner {
+                    if let bannerMessage = viewModel.errorBanner {
                         HStack(spacing: 6) {
-                            Text(errorBanner)
+                            Text(bannerMessage)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                             Button {
-                                self.errorBanner = nil
+                                self.viewModel.errorBanner = nil
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 10, weight: .bold))
@@ -192,7 +192,7 @@ extension DarkroomScreen {
                     }
 
                     // Bottom-right dedicated @GestureState hold-to-compare button (44×44pt HIG target, unfreezable!)
-                    if !showVoiceOverlay && !activeRecipe.isIdentity {
+                    if !showVoiceOverlay && !viewModel.activeRecipe.isIdentity {
                         HStack {
                             Spacer()
                             HStack(spacing: 5) {

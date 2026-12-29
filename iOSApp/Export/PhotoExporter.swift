@@ -396,7 +396,11 @@ public actor PhotoExportActor {
         var decodedRecipe: ColorRecipe?
         if let adjustmentData = editingInput.adjustmentData,
            Self.readableAdjustmentFormatIdentifiers.contains(adjustmentData.formatIdentifier) {
-            decodedRecipe = try? jsonDecoder.decode(ColorRecipe.self, from: adjustmentData.data).clamped()
+            do {
+                decodedRecipe = try jsonDecoder.decode(ColorRecipe.self, from: adjustmentData.data).clamped()
+            } catch {
+                FuguangLog.warning("Failed to decode PhotoKit ColorRecipe adjustment data", error: error, category: .storage)
+            }
         }
 
         return LoadedPhotoAsset(

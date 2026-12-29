@@ -253,9 +253,7 @@ extension CameraEngine {
             || abs(local.backgroundExposure) > 0.01
         )
 
-        analysisLock.lock()
-        shouldRunLiveMasks = needsMasks
-        analysisLock.unlock()
+        analysisState.withLock { $0.shouldRunLiveMasks = needsMasks }
 
         if !needsMasks {
             previewRenderer.updateMasks(nil)
@@ -281,22 +279,22 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
 
         // 2. Throttled 5fps (2fps in V4.0 Studio mode or under moderate thermal load, disabled under severe/background/suspended) Histogram + Vision masks (#112 P0-B).
         let now = ProcessInfo.processInfo.systemUptime
-        analysisLock.lock()
-        let tier = currentThermalTier
-        let studioMode = isStudioThermalProfileActive
-        let minInterval: TimeInterval = (tier == .none && !studioMode) ? 0.20 : 0.50
-        let runMasks = shouldRunLiveMasks && (tier == .none) && !studioMode
-        let shouldDispatch = isAppActiveForAnalysis
-            && !isAnalysisSuspendedFlag
-            && (tier < .severe)
-            && !isAnalysisInFlight
-            && ((now - lastAnalysisTimestamp) >= minInterval)
-
-        if shouldDispatch {
-            isAnalysisInFlight = true
-            lastAnalysisTimestamp = now
+        let (shouldDispatch, runMasks) = analysisState.withLock { state -> (Bool, Bool) in
+            let tier = state.currentThermalTier
+            let studioMode = state.isStudioThermalProfileActive
+            let minInterval: TimeInterval = (tier == .none && !studioMode) ? 0.20 : 0.50
+            let masksEnabled = state.shouldRunLiveMasks && (tier == .none) && !studioMode
+            let canDispatch = state.isAppActiveForAnalysis
+                && !state.isAnalysisSuspendedFlag
+                && (tier < .severe)
+                && !state.isAnalysisInFlight
+                && ((now - state.lastAnalysisTimestamp) >= minInterval)
+            if canDispatch {
+                state.isAnalysisInFlight = true
+                state.lastAnalysisTimestamp = now
+            }
+            return (canDispatch, masksEnabled)
         }
-        analysisLock.unlock()
 
         guard shouldDispatch else { return }
 
@@ -304,47 +302,44 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         analysisQueue.async { [weak self] in
             guard let self = self else { return }
             defer {
-                self.analysisLock.lock()
-                self.isAnalysisInFlight = false
-                self.analysisLock.unlock()
+                self.analysisState.withLock { $0.isAnalysisInFlight = false }
             }
 
             // Re-verify active foreground state immediately before GPU work to guarantee zero background Metal crashes (#112 P0-B).
-            self.analysisLock.lock()
-            let canRunGPUWork = self.isAppActiveForAnalysis && !self.isAnalysisSuspendedFlag && self.currentThermalTier < .severe
-            self.analysisLock.unlock()
+            let canRunGPUWork = self.analysisState.read { state in
+                state.isAppActiveForAnalysis && !state.isAnalysisSuspendedFlag && state.currentThermalTier < .severe
+            }
             guard canRunGPUWork else { return }
 
             let stats = autoreleasepool {
                 self.histogramAnalyzer.analyze(pixelBuffer: bufferBox.pixelBuffer)
             }
 
-            self.telemetryLock.lock()
-            self.latestHistogram = stats
-            let updatedTelemetry = CameraTelemetry(
-                iso: self.latestTelemetry.iso,
-                shutterSeconds: self.latestTelemetry.shutterSeconds,
-                aperture: self.latestTelemetry.aperture,
-                evBias: self.latestTelemetry.evBias,
-                exposureTargetOffset: self.latestTelemetry.exposureTargetOffset,
-                zoomFactor: self.latestTelemetry.zoomFactor,
-                equivalentFocalLengthMM: self.latestTelemetry.equivalentFocalLengthMM,
-                kelvin: self.latestTelemetry.kelvin,
-                tint: self.latestTelemetry.tint,
-                focusLensPosition: self.latestTelemetry.focusLensPosition,
-                highlightClipPct: stats.highlightClipPct,
-                shadowClipPct: stats.shadowClipPct,
-                meanLuma: stats.meanLuma
-            )
-            self.latestTelemetry = updatedTelemetry
-            let manualLocked = self.lockedIsManualExposure
-            let baselineLuma = self.lockedBaselineMeanLuma
-            self.telemetryLock.unlock()
+            let (updatedTelemetry, manualLocked, baselineLuma) = self.telemetryState.withLock { state -> (CameraTelemetry, Bool, Float?) in
+                state.latestHistogram = stats
+                let updated = CameraTelemetry(
+                    iso: state.latestTelemetry.iso,
+                    shutterSeconds: state.latestTelemetry.shutterSeconds,
+                    aperture: state.latestTelemetry.aperture,
+                    evBias: state.latestTelemetry.evBias,
+                    exposureTargetOffset: state.latestTelemetry.exposureTargetOffset,
+                    zoomFactor: state.latestTelemetry.zoomFactor,
+                    equivalentFocalLengthMM: state.latestTelemetry.equivalentFocalLengthMM,
+                    kelvin: state.latestTelemetry.kelvin,
+                    tint: state.latestTelemetry.tint,
+                    focusLensPosition: state.latestTelemetry.focusLensPosition,
+                    highlightClipPct: stats.highlightClipPct,
+                    shadowClipPct: stats.shadowClipPct,
+                    meanLuma: stats.meanLuma
+                )
+                state.latestTelemetry = updated
+                return (updated, state.lockedIsManualExposure, state.lockedBaselineMeanLuma)
+            }
 
             if runMasks {
-                self.analysisLock.lock()
-                let stillActiveForMasks = self.isAppActiveForAnalysis && !self.isAnalysisSuspendedFlag && self.currentThermalTier == .none
-                self.analysisLock.unlock()
+                let stillActiveForMasks = self.analysisState.read { state in
+                    state.isAppActiveForAnalysis && !state.isAnalysisSuspendedFlag && state.currentThermalTier == .none
+                }
                 if stillActiveForMasks {
                     let masks = autoreleasepool {
                         let ciImage = CIImage(cvPixelBuffer: bufferBox.pixelBuffer)
@@ -366,12 +361,13 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             )
 
             let publishNow = ProcessInfo.processInfo.systemUptime
-            self.telemetryLock.lock()
-            let shouldPublishTelemetry = (publishNow - self.lastTelemetryPublishTime) >= Self.telemetryPublishIntervalSeconds
-            if shouldPublishTelemetry {
-                self.lastTelemetryPublishTime = publishNow
+            let shouldPublishTelemetry = self.telemetryState.withLock { state -> Bool in
+                let shouldPublish = (publishNow - state.lastTelemetryPublishTime) >= Self.telemetryPublishIntervalSeconds
+                if shouldPublish {
+                    state.lastTelemetryPublishTime = publishNow
+                }
+                return shouldPublish
             }
-            self.telemetryLock.unlock()
 
             Task { @MainActor [weak self] in
                 guard let self = self else { return }

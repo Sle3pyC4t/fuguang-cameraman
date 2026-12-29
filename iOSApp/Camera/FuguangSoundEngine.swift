@@ -47,10 +47,14 @@ public final class FuguangSoundEngine {
     private var lastDetentTimestamp: TimeInterval = 0
     private var lastOpticalConfirmTimestamp: TimeInterval = 0
 
-    private nonisolated(unsafe) var speechGraceTask: Task<Void, Never>?
-    private nonisolated(unsafe) var zoomCadenceTask: Task<Void, Never>?
-    private nonisolated(unsafe) var prepareTask: Task<Void, Never>?
-    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+    private struct BackgroundTasks {
+        var speechGraceTask: Task<Void, Never>?
+        var zoomCadenceTask: Task<Void, Never>?
+        var prepareTask: Task<Void, Never>?
+    }
+
+    private let tasksState = LockedState(BackgroundTasks())
+    private let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
 
     private init() {
         let defaults = UserDefaults.standard
@@ -67,10 +71,17 @@ public final class FuguangSoundEngine {
     }
 
     deinit {
-        speechGraceTask?.cancel()
-        zoomCadenceTask?.cancel()
-        prepareTask?.cancel()
-        for token in lifecycleObservers {
+        tasksState.withLock { tasks in
+            tasks.speechGraceTask?.cancel()
+            tasks.zoomCadenceTask?.cancel()
+            tasks.prepareTask?.cancel()
+        }
+        let tokens = lifecycleObservers.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
     }
@@ -91,19 +102,22 @@ public final class FuguangSoundEngine {
     /// Suppresses all mechanical sound playback while `SpeechCommandRecognizer` owns the microphone
     /// and enforces a `200ms` post-speech grace window before re-allowing lazy `.ambient` audio.
     public func setSuppressedForSpeech(_ suppressed: Bool) {
-        speechGraceTask?.cancel()
-        speechGraceTask = nil
+        tasksState.withLock { tasks in
+            tasks.speechGraceTask?.cancel()
+            tasks.speechGraceTask = nil
+        }
 
         if suppressed {
             isSuppressedForSpeech = true
             hasConfiguredAmbientSession = false
             stopAllPlayers()
         } else {
-            speechGraceTask = Task { @MainActor [weak self] in
+            let task = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled, let self = self else { return }
                 self.isSuppressedForSpeech = false
             }
+            tasksState.withLock { $0.speechGraceTask = task }
         }
     }
 
@@ -125,9 +139,9 @@ public final class FuguangSoundEngine {
     /// Rhythmic `55ms` focus-ring gear ticks synced with `FuguangHapticsEngine.playZoomRampCadence(steps:)`.
     public func playZoomRampCadence(steps: Int = 4) {
         guard canPlaySound() else { return }
-        zoomCadenceTask?.cancel()
+        tasksState.withLock { $0.zoomCadenceTask?.cancel() }
         let clampedSteps = min(max(steps, 2), 8)
-        zoomCadenceTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             for idx in 0..<clampedSteps {
                 guard !Task.isCancelled, let self = self, self.canPlaySound() else { return }
                 let volumeScale: Float = (idx == clampedSteps - 1) ? 1.15 : (0.82 + Float(idx) * 0.08)
@@ -137,6 +151,7 @@ public final class FuguangSoundEngine {
                 }
             }
         }
+        tasksState.withLock { $0.zoomCadenceTask = task }
     }
 
     /// 18ms warm brass detent click for horizon `0°` slot, film roll selection, and Look DNA load (`gain 0.12`).
@@ -218,8 +233,8 @@ public final class FuguangSoundEngine {
     private func prewarmInBackgroundIfEnabled() {
         guard isEnabled, wavBuffers.count < SoundKind.allCases.count, !isPreparingBuffers else { return }
         isPreparingBuffers = true
-        prepareTask?.cancel()
-        prepareTask = Task.detached(priority: .utility) {
+        tasksState.withLock { $0.prepareTask?.cancel() }
+        let task = Task.detached(priority: .utility) {
             var synthesized: [SoundKind: Data] = [:]
             for kind in SoundKind.allCases {
                 synthesized[kind] = ProceduralMechanicalDSP.synthesizeWAV(for: kind)
@@ -238,6 +253,7 @@ public final class FuguangSoundEngine {
                 }
             }
         }
+        tasksState.withLock { $0.prepareTask = task }
     }
 
     private func configureAmbientAudioSessionIfNeeded() {
@@ -257,8 +273,10 @@ public final class FuguangSoundEngine {
     }
 
     private func stopAllPlayers() {
-        zoomCadenceTask?.cancel()
-        zoomCadenceTask = nil
+        tasksState.withLock { tasks in
+            tasks.zoomCadenceTask?.cancel()
+            tasks.zoomCadenceTask = nil
+        }
         for pool in voicePools.values {
             for player in pool where player.isPlaying {
                 player.stop()
@@ -325,7 +343,7 @@ public final class FuguangSoundEngine {
         )
         #endif
 
-        lifecycleObservers = tokens
+        lifecycleObservers.withLock { $0 = tokens }
     }
 }
 

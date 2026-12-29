@@ -1,6 +1,5 @@
 import Foundation
 import FuguangCore
-import os
 import SwiftData
 
 // MARK: - Shared JSON Codec Helpers
@@ -246,10 +245,6 @@ public final class UserPresetEntity {
 /// to in-memory storage instead of crashing if persistent storage cannot be opened.
 public enum FuguangModelContainer {
 
-    private static var logger: Logger {
-        Logger(subsystem: "com.fuguang.cameraman", category: "storage")
-    }
-
     public static var schema: Schema {
         Schema([
             PhotoProjectEntity.self,
@@ -282,7 +277,7 @@ public enum FuguangModelContainer {
                 let persistent = try makeContainer(inMemory: false)
                 return (persistent, false)
             } catch {
-                logger.error("Persistent SwiftData store failed (\(error.localizedDescription, privacy: .public)); falling back to in-memory store.")
+                FuguangLog.error("Persistent SwiftData store failed; falling back to in-memory store", error: error, category: .storage)
             }
         }
 
@@ -294,7 +289,7 @@ public enum FuguangModelContainer {
             let fallback = try ModelContainer(for: schema, configurations: [fallbackConfig])
             return (fallback, !inMemory)
         } catch {
-            logger.fault("In-memory SwiftData fallback failed (\(error.localizedDescription, privacy: .public)); continuing with transient DTO storage.")
+            FuguangLog.error("In-memory SwiftData fallback failed; continuing with transient DTO storage", error: error, category: .storage)
             return (nil, true)
         }
     }

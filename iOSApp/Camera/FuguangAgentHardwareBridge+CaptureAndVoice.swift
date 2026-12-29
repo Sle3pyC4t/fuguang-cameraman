@@ -7,10 +7,6 @@ import Vision
 
 extension FuguangAgentHardwareBridge {
 
-    private static let readinessKeywords: [String] = [
-        "好了", "可以了", "可以", "开始", "搞定", "站好了", "关好了", "行了", "来吧", "拍吧", "ready", "ok"
-    ]
-
     // MARK: - AgentHardwareBridge: Speak, Listen & Dual-Trigger Wait
 
     public func speakAndDirect(
@@ -193,7 +189,13 @@ extension FuguangAgentHardwareBridge {
         }
 
         // 4. Persist winner to Photos library (non-fatal if unauthorized so Agent can still inspect).
-        let exportResult = try? await photoExporter.saveCapturedPhoto(winningPhoto)
+        let exportResult: PhotoExportResult?
+        do {
+            exportResult = try await photoExporter.saveCapturedPhoto(winningPhoto)
+        } catch {
+            FuguangLog.warning("Agent shot PhotoKit save failed; continuing with inspection", error: error, category: .storage)
+            exportResult = nil
+        }
 
         // 5. Render ONE upright graded 1024px CGImage off MainActor, then derive both:
         //    - 1024px inspectionJPEG (transient, sent once to DeepSeek)
@@ -241,8 +243,11 @@ extension FuguangAgentHardwareBridge {
         let recognizer = voiceDirector.speechRecognizer
         recognizer.isStudioAudioSessionManaged = voiceDirector.isStudioSessionActive
         var micActive = false
-        if (try? await recognizer.startListening()) != nil {
+        do {
+            try await recognizer.startListening()
             micActive = recognizer.isListening
+        } catch {
+            FuguangLog.warning("Dual-trigger wait mic start failed; falling back to visual/motion trigger", error: error, category: .voice)
         }
         defer {
             if micActive && recognizer.isListening {
@@ -280,8 +285,7 @@ extension FuguangAgentHardwareBridge {
                         lastSpeech = currentText
                         lastSpeechChangeAt = now
                     }
-                    let lower = currentText.lowercased()
-                    if Self.readinessKeywords.contains(where: { lower.contains($0) }) {
+                    if VoiceEchoFilter.containsReadinessKeyword(currentText) {
                         heardReply = currentText
                         triggerReason = "user_verbal_ready"
                         break
@@ -356,15 +360,20 @@ extension FuguangAgentHardwareBridge {
         // Render upright graded 1024px CGImage on PhotoExportActor (safe for 48MP ProRAW).
         let gradedCG: CGImage?
         if !photo.imageData.isEmpty {
-            gradedCG = try? await photoExporter.renderPreviewCGImage(
-                imageData: photo.imageData,
-                isRAW: photo.isRAW,
-                recipe: photo.appliedRecipe,
-                masks: photo.semanticMasks,
-                depthData: photo.depthDataImage,
-                virtualApertureBlurRadius: photo.virtualApertureBlurRadius,
-                maxDisplayDimension: 1024.0
-            )
+            do {
+                gradedCG = try await photoExporter.renderPreviewCGImage(
+                    imageData: photo.imageData,
+                    isRAW: photo.isRAW,
+                    recipe: photo.appliedRecipe,
+                    masks: photo.semanticMasks,
+                    depthData: photo.depthDataImage,
+                    virtualApertureBlurRadius: photo.virtualApertureBlurRadius,
+                    maxDisplayDimension: 1024.0
+                )
+            } catch {
+                FuguangLog.warning("Graded inspection preview render failed; using raw preview fallback", error: error, category: .grading)
+                gradedCG = nil
+            }
         } else {
             gradedCG = photo.previewCGImage
         }

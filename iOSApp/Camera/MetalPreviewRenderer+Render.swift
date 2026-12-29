@@ -57,10 +57,7 @@ extension MetalPreviewRenderer {
     public nonisolated func renderedContentRect(in viewSize: CGSize) -> CGRect {
         guard viewSize.width > 0, viewSize.height > 0 else { return .zero }
 
-        stateLock.lock()
-        let srcSize = state.lastSourceSize
-        let mode = state.contentMode
-        stateLock.unlock()
+        let (srcSize, mode) = renderState.read { ($0.lastSourceSize, $0.contentMode) }
 
         guard srcSize.width > 0, srcSize.height > 0 else {
             return CGRect(origin: .zero, size: viewSize)
@@ -94,12 +91,12 @@ extension MetalPreviewRenderer {
     }
 
     internal nonisolated func scheduleRenderIfDirty() {
-        stateLock.lock()
-        let shouldRender = state.isRenderingAllowed
-            && state.metalLayer != nil
-            && state.latestPixelBuffer != nil
-            && (state.isTransitioningRecipe || (state.frameSequence != state.lastRenderedSequence) || state.stateDirty)
-        stateLock.unlock()
+        let shouldRender = renderState.read { state in
+            state.isRenderingAllowed
+                && state.metalLayer != nil
+                && state.latestPixelBuffer != nil
+                && (state.isTransitioningRecipe || (state.frameSequence != state.lastRenderedSequence) || state.stateDirty)
+        }
 
         if shouldRender {
             scheduleRenderIfNeeded()
@@ -117,44 +114,72 @@ extension MetalPreviewRenderer {
         guard let commandQueue = pipeline.commandQueue else { return }
 
         let now = ProcessInfo.processInfo.systemUptime
-        stateLock.lock()
-        guard state.isRenderingAllowed,
-              let metalLayer = state.metalLayer,
-              let pixelBuffer = state.latestPixelBuffer else {
-            stateLock.unlock()
-            return
+        struct FrameSnapshot {
+            let metalLayer: CAMetalLayer
+            let pixelBuffer: CVPixelBuffer
+            let cachedDrawableSize: CGSize
+            let currentFrameSequence: UInt64
+            let recipe: ColorRecipe
+            let masks: SemanticMasks?
+            let blurRadius: Double
+            let isSuspended: Bool
+            let isMirrored: Bool
+            let contentMode: PreviewContentMode
         }
-        let cachedDrawableSize = state.drawableSize
-        if state.isTransitioningRecipe {
-            let elapsed = max(0.0, now - state.transitionStartTime)
-            let progress = min(max(elapsed / max(state.transitionDuration, 1e-4), 0.0), 1.0)
-            let inv = 1.0 - progress
-            let eased = 1.0 - (inv * inv * inv)
-            if progress >= 1.0 {
-                state.recipe = state.transitionToRecipe
-                state.isTransitioningRecipe = false
-                state.transitionDuration = 0
-            } else {
-                state.recipe = state.transitionFromRecipe.interpolated(to: state.transitionToRecipe, t: eased)
+
+        guard let snapshot = renderState.withLock({ state -> FrameSnapshot? in
+            guard state.isRenderingAllowed,
+                  let metalLayer = state.metalLayer,
+                  let pixelBuffer = state.latestPixelBuffer else {
+                return nil
             }
-            state.stateDirty = true
-        }
-        let needsDraw = (state.frameSequence != state.lastRenderedSequence) || state.stateDirty
-        if !needsDraw {
-            stateLock.unlock()
+            let cachedDrawableSize = state.drawableSize
+            if state.isTransitioningRecipe {
+                let elapsed = max(0.0, now - state.transitionStartTime)
+                let progress = min(max(elapsed / max(state.transitionDuration, 1e-4), 0.0), 1.0)
+                let inv = 1.0 - progress
+                let eased = 1.0 - (inv * inv * inv)
+                if progress >= 1.0 {
+                    state.recipe = state.transitionToRecipe
+                    state.isTransitioningRecipe = false
+                    state.transitionDuration = 0
+                } else {
+                    state.recipe = state.transitionFromRecipe.interpolated(to: state.transitionToRecipe, t: eased)
+                }
+                state.stateDirty = true
+            }
+            let needsDraw = (state.frameSequence != state.lastRenderedSequence) || state.stateDirty
+            guard needsDraw else { return nil }
+            let currentFrameSequence = state.frameSequence
+            state.lastRenderedSequence = currentFrameSequence
+            state.lastRenderUptime = now
+            state.stateDirty = state.isTransitioningRecipe
+            return FrameSnapshot(
+                metalLayer: metalLayer,
+                pixelBuffer: pixelBuffer,
+                cachedDrawableSize: cachedDrawableSize,
+                currentFrameSequence: currentFrameSequence,
+                recipe: state.recipe,
+                masks: state.masks,
+                blurRadius: state.virtualApertureBlurRadius,
+                isSuspended: state.isGradingSuspended,
+                isMirrored: state.isMirrored,
+                contentMode: state.contentMode
+            )
+        }) else {
             return
         }
-        let currentFrameSequence = state.frameSequence
-        state.lastRenderedSequence = currentFrameSequence
-        state.lastRenderUptime = now
-        state.stateDirty = state.isTransitioningRecipe
-        let recipe = state.recipe
-        let masks = state.masks
-        let blurRadius = state.virtualApertureBlurRadius
-        let isSuspended = state.isGradingSuspended
-        let isMirrored = state.isMirrored
-        let contentMode = state.contentMode
-        stateLock.unlock()
+
+        let metalLayer = snapshot.metalLayer
+        let pixelBuffer = snapshot.pixelBuffer
+        let cachedDrawableSize = snapshot.cachedDrawableSize
+        let currentFrameSequence = snapshot.currentFrameSequence
+        let recipe = snapshot.recipe
+        let masks = snapshot.masks
+        let blurRadius = snapshot.blurRadius
+        let isSuspended = snapshot.isSuspended
+        let isMirrored = snapshot.isMirrored
+        let contentMode = snapshot.contentMode
 
         let effectiveSize = (cachedDrawableSize.width > 1 && cachedDrawableSize.height > 1)
             ? cachedDrawableSize
@@ -298,9 +323,7 @@ extension MetalPreviewRenderer {
             }
 
             // Re-verify foreground permission immediately before committing GPU work (zero background Metal crashes).
-            stateLock.lock()
-            let stillAllowed = state.isRenderingAllowed
-            stateLock.unlock()
+            let stillAllowed = renderState.read(\.isRenderingAllowed)
             guard stillAllowed else { return }
 
             guard let commandBuffer = commandQueue.makeCommandBuffer() else { return }

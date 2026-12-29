@@ -22,10 +22,10 @@ public final class FuguangHapticsEngine {
     /// Global user preference toggle (synced with `AppSettings.enableHaptics`).
     public var isEnabled: Bool = true
 
-    private nonisolated(unsafe) var engine: CHHapticEngine?
+    private let engineState = LockedState<CHHapticEngine?>(nil)
     private var isEngineRunning: Bool = false
     private var isAppActive: Bool = true
-    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+    private let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
 
     private var lastZoomTickTimestamp: TimeInterval = 0
     private var lastHorizonDetentTimestamp: TimeInterval = 0
@@ -47,10 +47,15 @@ public final class FuguangHapticsEngine {
     }
 
     deinit {
-        for token in lifecycleObservers {
+        let tokens = lifecycleObservers.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
-        engine?.stop(completionHandler: nil)
+        engineState.withLock { $0?.stop(completionHandler: nil) }
     }
 
     // MARK: - Mechanical Camera Tactile Signatures
@@ -276,7 +281,7 @@ public final class FuguangHapticsEngine {
 
     private func prepareEngine() {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
-            engine = nil
+            engineState.withLock { $0 = nil }
             return
         }
         do {
@@ -296,18 +301,18 @@ public final class FuguangHapticsEngine {
                     self?.isEngineRunning = false
                 }
             }
-            engine = hapticEngine
+            engineState.withLock { $0 = hapticEngine }
         } catch {
-            engine = nil
+            engineState.withLock { $0 = nil }
         }
     }
 
     private func startEngineIfNeeded() -> Bool {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return false }
-        if engine == nil {
+        if engineState.read({ $0 == nil }) {
             prepareEngine()
         }
-        guard let engine = engine else { return false }
+        guard let engine = engineState.read({ $0 }) else { return false }
         if isEngineRunning { return true }
         do {
             try engine.start()
@@ -323,7 +328,7 @@ public final class FuguangHapticsEngine {
         events: [CHHapticEvent],
         parameterCurves: [CHHapticParameterCurve] = []
     ) -> Bool {
-        guard startEngineIfNeeded(), let engine = engine else { return false }
+        guard startEngineIfNeeded(), let engine = engineState.read({ $0 }) else { return false }
         do {
             let pattern = try CHHapticPattern(events: events, parameterCurves: parameterCurves)
             let player = try engine.makePlayer(with: pattern)
@@ -338,7 +343,7 @@ public final class FuguangHapticsEngine {
     private func handleAppBackgrounded() {
         isAppActive = false
         isEngineRunning = false
-        engine?.stop(completionHandler: nil)
+        engineState.withLock { $0?.stop(completionHandler: nil) }
     }
 
     private func registerLifecycleObservers() {
@@ -383,6 +388,6 @@ public final class FuguangHapticsEngine {
             }
         }
 
-        lifecycleObservers = [resignToken, backgroundToken, activeToken]
+        lifecycleObservers.withLock { $0 = [resignToken, backgroundToken, activeToken] }
     }
 }

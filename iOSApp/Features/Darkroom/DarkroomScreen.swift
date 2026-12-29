@@ -122,24 +122,9 @@ public struct DarkroomScreen: View {
     @Environment(\.dismiss) internal var dismiss
     @Environment(\.scenePhase) internal var scenePhase
 
-    @State internal var activeRecipe: ColorRecipe
-    @State internal var selectedPresetID: UUID?
-    @State internal var selectedPresetBaseRecipe: ColorRecipe?
-    @State internal var filterStrength: Double = 1.0
-    @State internal var preFilterStrengthSnapshot: ColorRecipe?
-    @State internal var recipeHistory: [ColorRecipe] = []
-    @State internal var redoHistory: [ColorRecipe] = []
-    @State internal var preSliderRecipeSnapshot: ColorRecipe?
-    @State internal var chatHistory: [ChatTurnDTO]
-    @State internal var activeAssetLocalID: String?
+    @StateObject internal var viewModel: DarkroomViewModel
 
-    // Materialized <=1800px working CIImage eliminating 48MP re-demosaic & OOM
-    @State internal var workingBaseCIImage: CIImage?
-    @State internal var originalPreviewImage: UIImage?
-    @State internal var gradedPreviewImage: UIImage?
-    @State internal var presetThumbnails: [UUID: UIImage] = [:]
-    @State internal var resolvedMasks: SemanticMasks?
-
+    // Pure ephemeral view-local gesture, tab, sheet & alert UI state
     @GestureState internal var isComparingOriginal: Bool = false
     @State internal var zoomScale: CGFloat = 1.0
     @State internal var lastZoomScale: CGFloat = 1.0
@@ -148,15 +133,8 @@ public struct DarkroomScreen: View {
 
     @State internal var selectedTab: BottomTab = .filters
     @State internal var promptInput: String = ""
-    @State internal var isGeneratingAI: Bool = false
-    @State internal var isGeneratingContactSheet: Bool = false
-    @State internal var contactSheetGeneration: UInt64 = 0
-    @State internal var contactSheetResult: MasterContactSheetResult?
-    @State internal var contactSheetImages: [String: UIImage] = [:]
     @State internal var showMasterContactSheet: Bool = false
     @State internal var showAIChatComposer: Bool = false
-    @State internal var isRenderingPreview: Bool = false
-    @State internal var isExporting: Bool = false
     @State internal var showVoiceOverlay: Bool = false
     @State internal var showSavePresetAlert: Bool = false
     @State internal var showPhotosPicker: Bool = false
@@ -167,13 +145,6 @@ public struct DarkroomScreen: View {
     @State internal var pickedPhotoItem: PhotosPickerItem?
     @State internal var presetNameDraft: String = ""
     @State internal var pinNewPresetToViewfinder: Bool = true
-    @State internal var statusToast: String?
-    @State internal var errorBanner: String?
-
-    @State internal var renderTask: Task<Void, Never>?
-    @State internal var thumbnailTask: Task<Void, Never>?
-    @State internal var contactSheetTask: Task<Void, Never>?
-    internal let visionMaskEngine = VisionMaskEngine()
 
     public init(
         input: DarkroomSessionInput,
@@ -199,10 +170,7 @@ public struct DarkroomScreen: View {
         self.burstFrames = burstFrames
         self.onOpenBurstPicker = onOpenBurstPicker
         self.onReplacePhoto = onReplacePhoto
-        _activeRecipe = State(initialValue: input.initialRecipe)
-        _chatHistory = State(initialValue: input.initialChatHistory)
-        _activeAssetLocalID = State(initialValue: input.phAssetLocalID)
-        _resolvedMasks = State(initialValue: input.semanticMasks)
+        _viewModel = StateObject(wrappedValue: DarkroomViewModel(input: input))
     }
 
     public var body: some View {
@@ -268,16 +236,16 @@ public struct DarkroomScreen: View {
                     Button {
                         Task { await exportNonDestructive() }
                     } label: {
-                        if isExporting {
+                        if viewModel.isExporting {
                             ProgressView()
                                 .tint(Color("AccentColor"))
                         } else {
                             Text("保存")
-                                .fontWeight(activeRecipe.isIdentity ? .semibold : .bold)
-                                .foregroundStyle(activeRecipe.isIdentity ? .white.opacity(0.90) : Color("AccentColor"))
+                                .fontWeight(viewModel.activeRecipe.isIdentity ? .semibold : .bold)
+                                .foregroundStyle(viewModel.activeRecipe.isIdentity ? .white.opacity(0.90) : Color("AccentColor"))
                         }
                     }
-                    .disabled(isExporting)
+                    .disabled(viewModel.isExporting)
 
                     Menu {
                         if onReplacePhoto != nil {
@@ -304,9 +272,9 @@ public struct DarkroomScreen: View {
                         Divider()
 
                         Button {
-                            let defaultName = (activeRecipe.styleName.isEmpty || activeRecipe.styleName == "Original" || activeRecipe.styleName == "原图")
+                            let defaultName = (viewModel.activeRecipe.styleName.isEmpty || viewModel.activeRecipe.styleName == "Original" || viewModel.activeRecipe.styleName == "原图")
                                 ? "我的滤镜"
-                                : activeRecipe.styleName
+                                : viewModel.activeRecipe.styleName
                             presetNameDraft = defaultName
                             showSavePresetAlert = true
                         } label: {
@@ -325,7 +293,7 @@ public struct DarkroomScreen: View {
                         Image(systemName: "ellipsis.circle")
                             .foregroundStyle(.white.opacity(0.88))
                     }
-                    .disabled(isExporting)
+                    .disabled(viewModel.isExporting)
                 }
             }
             .photosPicker(
@@ -348,15 +316,15 @@ public struct DarkroomScreen: View {
             }
             .sheet(isPresented: $showMasterContactSheet) {
                 MasterContactSheetView(
-                    variants: contactSheetResult?.variants ?? [],
-                    curatorNote: contactSheetResult?.curatorNote ?? "",
-                    renderedImages: contactSheetImages,
-                    isRendering: isGeneratingContactSheet,
-                    isExporting: isExporting,
-                    feedbackToast: statusToast,
-                    errorMessage: errorBanner,
+                    variants: viewModel.contactSheetResult?.variants ?? [],
+                    curatorNote: viewModel.contactSheetResult?.curatorNote ?? "",
+                    renderedImages: viewModel.contactSheetImages,
+                    isRendering: viewModel.isGeneratingContactSheet,
+                    isExporting: viewModel.isExporting,
+                    feedbackToast: viewModel.statusToast,
+                    errorMessage: viewModel.errorBanner,
                     onDismissError: {
-                        errorBanner = nil
+                        viewModel.errorBanner = nil
                     },
                     onSelectVariant: { variant in
                         applyMasterPrintVariant(variant)
@@ -412,7 +380,7 @@ public struct DarkroomScreen: View {
                 await loadInitialImagesAndMasks()
                 _ = await attachTask
             }
-            .onChange(of: activeRecipe) { _, _ in
+            .onChange(of: viewModel.activeRecipe) { _, _ in
                 if scenePhase == .active {
                     schedulePreviewRender()
                 }
@@ -420,17 +388,17 @@ public struct DarkroomScreen: View {
             // P0-B fix: NEVER submit Metal GPU work while backgrounded!
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
-                    renderTask?.cancel()
-                    renderTask = nil
-                    thumbnailTask?.cancel()
-                    thumbnailTask = nil
-                    contactSheetGeneration &+= 1
-                    contactSheetTask?.cancel()
-                    contactSheetTask = nil
-                    isGeneratingContactSheet = false
+                    viewModel.renderTask?.cancel()
+                    viewModel.renderTask = nil
+                    viewModel.thumbnailTask?.cancel()
+                    viewModel.thumbnailTask = nil
+                    viewModel.contactSheetGeneration &+= 1
+                    viewModel.contactSheetTask?.cancel()
+                    viewModel.contactSheetTask = nil
+                    viewModel.isGeneratingContactSheet = false
                 } else {
                     schedulePreviewRender()
-                    if let working = workingBaseCIImage, presetThumbnails.count < persistenceStore.presets.count {
+                    if let working = viewModel.workingBaseCIImage, viewModel.presetThumbnails.count < persistenceStore.presets.count {
                         startRealFilterThumbnailGeneration(from: working)
                     }
                 }
@@ -441,9 +409,9 @@ public struct DarkroomScreen: View {
                 }
             }
             .onDisappear {
-                renderTask?.cancel()
-                thumbnailTask?.cancel()
-                contactSheetTask?.cancel()
+                viewModel.renderTask?.cancel()
+                viewModel.thumbnailTask?.cancel()
+                viewModel.contactSheetTask?.cancel()
                 if speechRecognizer.isListening {
                     speechRecognizer.cancelListening()
                 }
@@ -481,22 +449,22 @@ public struct DarkroomScreen: View {
             aiDarkroomPanel
         case .adjust:
             ManualSlidersSheet(
-                recipe: $activeRecipe,
-                hasSemanticMasks: !(resolvedMasks?.isEmpty ?? true),
+                recipe: $viewModel.activeRecipe,
+                hasSemanticMasks: !(viewModel.resolvedMasks?.isEmpty ?? true),
                 defaultExpandedPro: settings.isProMode,
                 onEditingBegan: {
-                    if preSliderRecipeSnapshot == nil {
-                        preSliderRecipeSnapshot = activeRecipe
+                    if viewModel.preSliderRecipeSnapshot == nil {
+                        viewModel.preSliderRecipeSnapshot = viewModel.activeRecipe
                     }
                 },
                 onCommitChange: {
-                    if let snapshot = preSliderRecipeSnapshot, snapshot != activeRecipe {
-                        recipeHistory.append(snapshot)
-                        redoHistory.removeAll()
+                    if let snapshot = viewModel.preSliderRecipeSnapshot, snapshot != viewModel.activeRecipe {
+                        viewModel.recipeHistory.append(snapshot)
+                        viewModel.redoHistory.removeAll()
                     }
-                    preSliderRecipeSnapshot = nil
-                    selectedPresetID = nil
-                    selectedPresetBaseRecipe = nil
+                    viewModel.preSliderRecipeSnapshot = nil
+                    viewModel.selectedPresetID = nil
+                    viewModel.selectedPresetBaseRecipe = nil
                     persistProjectSnapshot()
                 }
             )
@@ -505,31 +473,16 @@ public struct DarkroomScreen: View {
 
 
     internal func undoRecipe() {
-        guard let previous = recipeHistory.popLast() else { return }
-        redoHistory.append(activeRecipe)
-        selectedPresetID = nil
-        selectedPresetBaseRecipe = nil
-        activeRecipe = previous
+        guard viewModel.undoRecipe() else { return }
         persistProjectSnapshot()
     }
 
     internal func redoRecipe() {
-        guard let next = redoHistory.popLast() else { return }
-        recipeHistory.append(activeRecipe)
-        selectedPresetID = nil
-        selectedPresetBaseRecipe = nil
-        activeRecipe = next
+        guard viewModel.redoRecipe() else { return }
         persistProjectSnapshot()
     }
 
-
     internal func showToast(_ message: String) {
-        statusToast = message
-        Task {
-            try? await Task.sleep(nanoseconds: 2_400_000_000)
-            if statusToast == message {
-                statusToast = nil
-            }
-        }
+        viewModel.showToast(message)
     }
 }

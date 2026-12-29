@@ -493,14 +493,16 @@ extension CameraEngine {
                     virtualBlurSnapshot: engine.cachedVirtualBlurRadius
                 ) { [weak engine] finishedID, result in
                     if let activeEngine = engine {
-                        activeEngine.sessionQueue.async {
-                            activeEngine.inFlightPhotoCaptures.removeValue(forKey: finishedID)
+                        activeEngine.sessionState.withLock { state in
+                            state.inFlightPhotoCaptures.removeValue(forKey: finishedID)
                         }
                     }
                     continuation.resume(with: result)
                 }
 
-                engine.inFlightPhotoCaptures[settings.uniqueID] = adapter
+                engine.sessionState.withLock { state in
+                    state.inFlightPhotoCaptures[settings.uniqueID] = adapter
+                }
                 engine.photoOutput.capturePhoto(with: settings, delegate: adapter)
             }
         }

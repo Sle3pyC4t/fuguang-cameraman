@@ -58,6 +58,9 @@
 		AA1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift */; };
 		AA1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */; };
 		AA1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */; };
+		AA1000520000000000000001 /* LockedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000520000000000000001 /* LockedState.swift */; };
+		AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000530000000000000001 /* DarkroomViewModel.swift */; };
+		AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000540000000000000001 /* ViewfinderViewModel.swift */; };
 		AA2000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000010000000000000001 /* Assets.xcassets */; };
 		AA3000010000000000000001 /* FuguangCore in Frameworks */ = {isa = PBXBuildFile; productRef = FF1000010000000000000001 /* FuguangCore */; };
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
@@ -118,6 +121,9 @@
 		BB1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+CaptureAndPresets.swift"; sourceTree = "<group>"; };
 		BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+DirectorFlow.swift"; sourceTree = "<group>"; };
 		BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewfinderScreen+TopAndModeChrome.swift"; sourceTree = "<group>"; };
+		BB1000520000000000000001 /* LockedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedState.swift; sourceTree = "<group>"; };
+		BB1000530000000000000001 /* DarkroomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomViewModel.swift; sourceTree = "<group>"; };
+		BB1000540000000000000001 /* ViewfinderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderViewModel.swift; sourceTree = "<group>"; };
 		BB2000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
@@ -189,6 +195,7 @@
 				BB1000270000000000000001 /* FuguangAgentHardwareBridge.swift */,
 				BB1000210000000000000001 /* FuguangHapticsEngine.swift */,
 				BB1000220000000000000001 /* FuguangSoundEngine.swift */,
+				BB1000520000000000000001 /* LockedState.swift */,
 				BB1000370000000000000001 /* MetalPreviewRenderer+Render.swift */,
 				BB1000380000000000000001 /* MetalPreviewRenderer.swift */,
 				BB1000050000000000000001 /* MetalPreviewView.swift */,
@@ -238,6 +245,7 @@
 				BB1000430000000000000001 /* DarkroomScreen+Controls.swift */,
 				BB1000440000000000000001 /* DarkroomScreen+Pipeline.swift */,
 				BB1000090000000000000001 /* DarkroomScreen.swift */,
+				BB1000530000000000000001 /* DarkroomViewModel.swift */,
 				BB1000100000000000000001 /* ManualSlidersSheet.swift */,
 				BB1000230000000000000001 /* MasterContactSheetView.swift */,
 			);
@@ -273,6 +281,7 @@
 				BB1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift */,
 				BB1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift */,
 				BB1000140000000000000001 /* ViewfinderScreen.swift */,
+				BB1000540000000000000001 /* ViewfinderViewModel.swift */,
 				BB1000150000000000000001 /* VoiceCommandBar.swift */,
 			);
 			path = Viewfinder;
@@ -450,6 +459,9 @@
 				AA1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift in Sources */,
 				AA1000170000000000000001 /* SwiftDataEntities.swift in Sources */,
 				AA1000510000000000000001 /* FuguangPersistenceStore.swift in Sources */,
+				AA1000520000000000000001 /* LockedState.swift in Sources */,
+				AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */,
+				AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

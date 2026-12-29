@@ -69,10 +69,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     private var backgroundSpeakTask: Task<Void, Never>?
     private var interruptGeneration: UInt64 = 0
     private var needsSessionReactivation: Bool = false
-    private var lastSpokenNormalizedTail: String = ""
+    private var lastSpokenText: String?
     private var comfortCueIndex: Int = 0
     private lazy var preferredVoice: AVSpeechSynthesisVoice? = Self.bestChineseVoice()
-    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+    private let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
     #if canImport(MediaPlayer)
     private var remoteCommandTargets: [Any] = []
     #endif
@@ -90,7 +90,12 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     deinit {
-        for token in lifecycleObservers {
+        let tokens = lifecycleObservers.withLock { current -> [NSObjectProtocol] in
+            let copy = current
+            current = []
+            return copy
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
     }
@@ -111,7 +116,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             try session.setActive(true)
             enforceSpeakerRouteIfNoHeadset()
         } catch {
-            // Non-fatal: TTS still attempts playback on current audio route.
+            FuguangLog.warning("Studio audio session activation failed", error: error, category: .voice)
         }
         #endif
         isStudioSessionActive = true
@@ -128,8 +133,12 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         speechRecognizer.isStudioAudioSessionManaged = false
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.overrideOutputAudioPort(.none)
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        do {
+            try session.overrideOutputAudioPort(.none)
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            FuguangLog.warning("Studio audio session deactivation failed", error: error, category: .voice)
+        }
         #endif
         isStudioSessionActive = false
         needsSessionReactivation = false
@@ -152,7 +161,11 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         if needsSessionReactivation || session.category != .playAndRecord {
             activateStudioAudioSession()
         } else {
-            try? session.setActive(true)
+            do {
+                try session.setActive(true)
+            } catch {
+                FuguangLog.warning("Studio audio session re-activation failed", error: error, category: .voice)
+            }
             enforceSpeakerRouteIfNoHeadset()
         }
         #endif
@@ -178,7 +191,11 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     private func enforceSpeakerRouteIfNoHeadset() {
         #if os(iOS)
         guard !isPersonalHeadsetRouted() else { return }
-        try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+        do {
+            try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+        } catch {
+            FuguangLog.warning("Speaker output route override failed", error: error, category: .voice)
+        }
         #endif
     }
 
@@ -221,7 +238,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         }
 
         ensureStudioSessionReady()
-        lastSpokenNormalizedTail = Self.normalizedTail(trimmed)
+        lastSpokenText = trimmed
 
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = preferredVoice
@@ -434,21 +451,14 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         }
     }
 
-    /// Rejects short accidental transcriptions matching the tail of the just-spoken TTS line.
+    /// Rejects short accidental transcriptions matching the tail of the just-spoken TTS line
+    /// via `FuguangCore.VoiceEchoFilter`.
     public func sanitizeHeardTranscript(_ raw: String) -> String? {
-        filterTailEcho(raw)
+        VoiceEchoFilter.sanitizeHeardTranscript(raw, lastSpokenText: lastSpokenText)
     }
 
     private func filterTailEcho(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let normalized = Self.normalizedCoreText(trimmed)
-        if !lastSpokenNormalizedTail.isEmpty,
-           normalized.count <= 8,
-           lastSpokenNormalizedTail.contains(normalized) {
-            return nil
-        }
-        return trimmed
+        sanitizeHeardTranscript(raw)
     }
 
     // MARK: - Interrupt
@@ -528,18 +538,6 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             .0 ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
 
-    private static func normalizedCoreText(_ text: String) -> String {
-        let stripped = text.lowercased().filter { char in
-            char.isLetter || char.isNumber
-        }
-        return stripped
-    }
-
-    private static func normalizedTail(_ text: String) -> String {
-        let core = normalizedCoreText(text)
-        return String(core.suffix(12))
-    }
-
     // MARK: - Lifecycle & Audio Route Observers
 
     private func registerLifecycleObservers() {
@@ -595,7 +593,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         )
         #endif
 
-        lifecycleObservers = tokens
+        lifecycleObservers.withLock { $0 = tokens }
     }
 }
 

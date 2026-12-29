@@ -259,3 +259,117 @@ internal final class LatestFrameStore: @unchecked Sendable {
     }
 }
 
+// MARK: - Locked Runtime State Boxes
+
+internal struct SessionRuntimeState {
+    var activeDevice: AVCaptureDevice?
+    var activeVideoInput: AVCaptureDeviceInput?
+    var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    var isSessionConfigured: Bool = false
+    var isPausedForOverlay: Bool = false
+    var cachedPinnedPresets: [UserPresetDTO] = UserPresetDTO.builtInPresets
+    var cachedSelectedPresetID: UUID? = UserPresetDTO.originalPresetID
+    var cachedCaptureFormat: CapturePhotoFormat = .heif
+    var cachedRecipe: ColorRecipe = .identity
+    var cachedVirtualBlurRadius: Double = 0.0
+    var cachedCameraPosition: AVCaptureDevice.Position = .back
+    var cachedAEAFUserLocked: Bool = false
+    var cachedMirrorFrontPhotos: Bool = true
+    var cachedFlashMode: CameraFlashMode = .auto
+    var cachedCaptureAspectRatio: CaptureAspectRatio = .ratio4x3
+    var inFlightPhotoCaptures: [Int64: PhotoCaptureDelegateAdapter] = [:]
+    var kvoObservations: [NSKeyValueObservation] = []
+}
+
+internal struct TelemetryCacheState {
+    var protectedPhysicalOrientation: CameraInterfaceOrientation = .portrait
+    var protectedCapabilities: CameraCapabilityProfile = .iPhone16Main
+    var protectedMainCameraRawZoomFactor: Double = 1.0
+    var latestTelemetry: CameraTelemetry = .neutral
+    var latestHistogram: HistogramStats = .empty
+    var lastTelemetryPublishTime: TimeInterval = 0
+    var lockedBaselineMeanLuma: Float?
+    var lockedIsManualExposure: Bool = false
+}
+
+internal struct ControlCoalescingState {
+    var pendingExposureBias: Float?
+    var isExposureBiasFlushScheduled: Bool = false
+    var pendingPinchScaleProduct: Double = 1.0
+    var isPinchZoomFlushScheduled: Bool = false
+}
+
+internal struct AnalysisRuntimeState {
+    var lastAnalysisTimestamp: TimeInterval = 0
+    var isAnalysisInFlight: Bool = false
+    var currentThermalTier: ThermalDegradationLevel = .none
+    var shouldRunLiveMasks: Bool = false
+    var isAppActiveForAnalysis: Bool = true
+    var isAnalysisSuspendedFlag: Bool = false
+    var isStudioThermalProfileActive: Bool = false
+    var studioTargetFPS: Int = 60
+}
+
+extension CameraEngine {
+    internal nonisolated var activeDevice: AVCaptureDevice? {
+        get { sessionState.read(\.activeDevice) }
+        set { sessionState.withLock { $0.activeDevice = newValue } }
+    }
+    internal nonisolated var activeVideoInput: AVCaptureDeviceInput? {
+        get { sessionState.read(\.activeVideoInput) }
+        set { sessionState.withLock { $0.activeVideoInput = newValue } }
+    }
+    internal nonisolated var rotationCoordinator: AVCaptureDevice.RotationCoordinator? {
+        get { sessionState.read(\.rotationCoordinator) }
+        set { sessionState.withLock { $0.rotationCoordinator = newValue } }
+    }
+    internal nonisolated var isSessionConfigured: Bool {
+        get { sessionState.read(\.isSessionConfigured) }
+        set { sessionState.withLock { $0.isSessionConfigured = newValue } }
+    }
+    internal nonisolated var isPausedForOverlay: Bool {
+        get { sessionState.read(\.isPausedForOverlay) }
+        set { sessionState.withLock { $0.isPausedForOverlay = newValue } }
+    }
+    internal nonisolated var cachedPinnedPresets: [UserPresetDTO] {
+        get { sessionState.read(\.cachedPinnedPresets) }
+        set { sessionState.withLock { $0.cachedPinnedPresets = newValue } }
+    }
+    internal nonisolated var cachedSelectedPresetID: UUID? {
+        get { sessionState.read(\.cachedSelectedPresetID) }
+        set { sessionState.withLock { $0.cachedSelectedPresetID = newValue } }
+    }
+    internal nonisolated var cachedCaptureFormat: CapturePhotoFormat {
+        get { sessionState.read(\.cachedCaptureFormat) }
+        set { sessionState.withLock { $0.cachedCaptureFormat = newValue } }
+    }
+    internal nonisolated var cachedRecipe: ColorRecipe {
+        get { sessionState.read(\.cachedRecipe) }
+        set { sessionState.withLock { $0.cachedRecipe = newValue } }
+    }
+    internal nonisolated var cachedVirtualBlurRadius: Double {
+        get { sessionState.read(\.cachedVirtualBlurRadius) }
+        set { sessionState.withLock { $0.cachedVirtualBlurRadius = newValue } }
+    }
+    internal nonisolated var cachedCameraPosition: AVCaptureDevice.Position {
+        get { sessionState.read(\.cachedCameraPosition) }
+        set { sessionState.withLock { $0.cachedCameraPosition = newValue } }
+    }
+    internal nonisolated var cachedAEAFUserLocked: Bool {
+        get { sessionState.read(\.cachedAEAFUserLocked) }
+        set { sessionState.withLock { $0.cachedAEAFUserLocked = newValue } }
+    }
+    internal nonisolated var cachedMirrorFrontPhotos: Bool {
+        get { sessionState.read(\.cachedMirrorFrontPhotos) }
+        set { sessionState.withLock { $0.cachedMirrorFrontPhotos = newValue } }
+    }
+    internal nonisolated var cachedFlashMode: CameraFlashMode {
+        get { sessionState.read(\.cachedFlashMode) }
+        set { sessionState.withLock { $0.cachedFlashMode = newValue } }
+    }
+    internal nonisolated var cachedCaptureAspectRatio: CaptureAspectRatio {
+        get { sessionState.read(\.cachedCaptureAspectRatio) }
+        set { sessionState.withLock { $0.cachedCaptureAspectRatio = newValue } }
+    }
+}
+

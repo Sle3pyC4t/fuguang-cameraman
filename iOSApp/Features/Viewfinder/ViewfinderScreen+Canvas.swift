@@ -18,11 +18,11 @@ extension ViewfinderScreen {
                     contentMode: .aspectFill,
                     isPaused: isPreviewPaused,
                     onTapToFocus: { normalizedImagePoint in
-                        if appCameraMode == .aiPhotographer {
+                        if viewModel.appCameraMode == .aiPhotographer {
                             agentViewModel.noteUserInteraction()
                             return
                         }
-                        if !pendingCandidates.isEmpty {
+                        if !viewModel.pendingCandidates.isEmpty {
                             clearSubjectAlignmentState()
                             motionTracker.dismissGuidanceByUser()
                         }
@@ -38,7 +38,7 @@ extension ViewfinderScreen {
                         showFocusReticle(at: mappedRect.origin, locked: false)
                     },
                     onLongPressLockAEAF: { normalizedImagePoint in
-                        if appCameraMode == .aiPhotographer {
+                        if viewModel.appCameraMode == .aiPhotographer {
                             // MetalPreviewView.init(cameraEngine:) already invoked lockAEAF — immediately release
                             // so Studio mode never gets trapped with hidden AE/AF lock!
                             cameraEngine.unlockAEAF()
@@ -56,7 +56,7 @@ extension ViewfinderScreen {
                         showFocusReticle(at: mappedRect.origin, locked: true)
                     },
                     onVerticalExposureDrag: { normalizedDeltaY in
-                        if appCameraMode == .aiPhotographer {
+                        if viewModel.appCameraMode == .aiPhotographer {
                             return
                         }
                         if !isAdjustingExposureDrag {
@@ -73,8 +73,8 @@ extension ViewfinderScreen {
                         }
                     },
                     onPinchZoomScaleDelta: { _ in
-                        if activeHiddenFrame != nil {
-                            activeHiddenFrame = nil
+                        if viewModel.activeHiddenFrame != nil {
+                            viewModel.activeHiddenFrame = nil
                         }
                     }
                 )
@@ -103,7 +103,7 @@ extension ViewfinderScreen {
                     .allowsHitTesting(false)
 
                 // V4.0 In-Place AI Photographer Studio Overlay OR V3.0 Free-Shoot HUDs (ZERO session teardown!)
-                if appCameraMode == .aiPhotographer {
+                if viewModel.appCameraMode == .aiPhotographer {
                     AgentStudioView(
                         viewModel: agentViewModel,
                         orientationModel: orientationModel,
@@ -128,21 +128,21 @@ extension ViewfinderScreen {
                             activeHardwarePlan: cameraEngine.lastSolvedPlan,
                             recentlyAIAdjustedFields: cameraEngine.recentlyAIAdjustedFields,
                             isHardwareLockedByAI: cameraEngine.isHardwareLockedByAI,
-                            isAnalyzing: isAnalyzingDirector,
-                            isSlowNetworkAnalyzing: isSlowNetworkAnalyzing,
+                            isAnalyzing: viewModel.isAnalyzingDirector,
+                            isSlowNetworkAnalyzing: viewModel.isSlowNetworkAnalyzing,
                             isAEAFUserLocked: cameraEngine.isAEAFUserLocked,
-                            countdownRemaining: countdownRemaining,
+                            countdownRemaining: viewModel.countdownRemaining,
                             thermalWarning: thermalBannerText,
                             isProMode: settings.isProMode,
-                            hideCenterGuidance: showVoiceCommandOverlay,
+                            hideCenterGuidance: viewModel.showVoiceCommandOverlay,
                             activeSubjectLabel: activeSubjectLabel,
-                            hasLockedSubjectSelection: lockedSubject != nil,
-                            pendingCandidates: pendingCandidates,
-                            isSubjectSelectionMode: isSubjectSelectionMode,
-                            isCinemaLookActive: activeCinemaLook != nil && isUserOnNeutralOrCinemaLook,
-                            cinemaLookCaption: activeCinemaLook.map { cleanCinemaPillTitle(for: $0) },
-                            cinemaWhisperText: cinemaWhisperText,
-                            activeOpticalIntent: activeOpticalIntent,
+                            hasLockedSubjectSelection: viewModel.lockedSubject != nil,
+                            pendingCandidates: viewModel.pendingCandidates,
+                            isSubjectSelectionMode: viewModel.isSubjectSelectionMode,
+                            isCinemaLookActive: viewModel.activeCinemaLook != nil && isUserOnNeutralOrCinemaLook,
+                            cinemaLookCaption: viewModel.activeCinemaLook.map { cleanCinemaPillTitle(for: $0) },
+                            cinemaWhisperText: viewModel.cinemaWhisperText,
+                            activeOpticalIntent: viewModel.activeOpticalIntent,
                             onDismissGuidance: {
                                 cancelVerificationAndResetRound()
                                 cancelInFlightDirectorAnalysis()
@@ -150,7 +150,7 @@ extension ViewfinderScreen {
                             },
                             onCancelAnalyzing: {
                                 cancelInFlightDirectorAnalysis()
-                                if lockedSubject != nil && activeSubjectLabel == nil {
+                                if viewModel.lockedSubject != nil && activeSubjectLabel == nil {
                                     clearSubjectAlignmentState()
                                 }
                             },
@@ -198,12 +198,12 @@ extension ViewfinderScreen {
                         SubjectSelectionOverlay(
                             previewRenderer: cameraEngine.previewRenderer,
                             orientationModel: orientationModel,
-                            isSelectionMode: isSubjectSelectionMode && countdownRemaining == nil,
-                            candidates: (isAnalyzingDirector || countdownRemaining != nil) ? [] : pendingCandidates,
-                            confirmedSubjectBox: detectedSubjectBox,
+                            isSelectionMode: viewModel.isSubjectSelectionMode && viewModel.countdownRemaining == nil,
+                            candidates: (viewModel.isAnalyzingDirector || viewModel.countdownRemaining != nil) ? [] : viewModel.pendingCandidates,
+                            confirmedSubjectBox: viewModel.detectedSubjectBox,
                             confirmedSubjectName: activeSubjectLabel,
-                            confirmedFlashToken: confirmedSubjectFlashToken,
-                            hiddenFrame: (isAnalyzingDirector || countdownRemaining != nil || isSubjectSelectionMode || !pendingCandidates.isEmpty) ? nil : activeHiddenFrame,
+                            confirmedFlashToken: viewModel.confirmedSubjectFlashToken,
+                            hiddenFrame: (viewModel.isAnalyzingDirector || viewModel.countdownRemaining != nil || viewModel.isSubjectSelectionMode || !viewModel.pendingCandidates.isEmpty) ? nil : viewModel.activeHiddenFrame,
                             onSelectCandidate: { candidate in
                                 handleCandidateSelected(candidate)
                             },
@@ -212,7 +212,7 @@ extension ViewfinderScreen {
                             },
                             onCancelSelectionMode: {
                                 withAnimation(.snappy(duration: 0.18)) {
-                                    isSubjectSelectionMode = false
+                                    viewModel.isSubjectSelectionMode = false
                                 }
                             },
                             onAcceptHiddenFrame: { frame in
@@ -220,24 +220,24 @@ extension ViewfinderScreen {
                             },
                             onDismissHiddenFrame: {
                                 withAnimation(.easeOut(duration: 0.18)) {
-                                    activeHiddenFrame = nil
+                                    viewModel.activeHiddenFrame = nil
                                 }
                             }
                         )
                     }
 
                     // Isolated 0Hz DockKit Auto-Connect Banner (appears only when Flow 2 Pro docks in Free Shoot!)
-                    if !cameraEngine.isCameraControlsFullscreen && !dismissedDockKitPrompt {
+                    if !cameraEngine.isCameraControlsFullscreen && !viewModel.dismissedDockKitPrompt {
                         DockKitConnectedBannerLeaf(
                             dockKit: dockKitController,
                             onEnterAIStudio: {
                                 withAnimation(.snappy(duration: 0.22)) {
-                                    appCameraMode = .aiPhotographer
+                                    viewModel.appCameraMode = .aiPhotographer
                                 }
                             },
                             onDismiss: {
                                 withAnimation(.easeOut(duration: 0.18)) {
-                                    dismissedDockKitPrompt = true
+                                    viewModel.dismissedDockKitPrompt = true
                                 }
                             }
                         )
@@ -251,7 +251,7 @@ extension ViewfinderScreen {
 
                 ZStack {
                     // Actionable No-API-Key banner with 44×44 dismiss button + auto-dismiss
-                    if showMissingKeyBanner && !settings.hasAPIKey {
+                    if viewModel.showMissingKeyBanner && !settings.hasAPIKey {
                         VStack {
                             HStack(spacing: 8) {
                                 Image(systemName: "sparkles")
@@ -298,17 +298,17 @@ extension ViewfinderScreen {
                     }
 
                     // Live Hold-to-Talk Voice Command Overlay
-                    if showVoiceCommandOverlay {
+                    if viewModel.showVoiceCommandOverlay {
                         VStack {
                             Spacer()
                             VoiceCommandBar(
                                 recognizer: speechRecognizer,
                                 isPushToTalk: true,
                                 onCancel: {
-                                    showVoiceCommandOverlay = false
+                                    viewModel.showVoiceCommandOverlay = false
                                 },
                                 onSubmit: { spoken in
-                                    showVoiceCommandOverlay = false
+                                    viewModel.showVoiceCommandOverlay = false
                                     Task { await triggerDirectorAnalysis(userIntent: spoken) }
                                 }
                             )
@@ -321,7 +321,7 @@ extension ViewfinderScreen {
 
                     // Transient toast (hidden when camera permission is denied)
                     if cameraEngine.authorizationStatus == .authorized,
-                       let toast = directorErrorToast ?? cameraEngine.lastErrorMessage {
+                       let toast = viewModel.directorErrorToast ?? cameraEngine.lastErrorMessage {
                         VStack {
                             Text(toast)
                                 .font(.caption.weight(.medium))
@@ -330,7 +330,7 @@ extension ViewfinderScreen {
                                 .padding(.vertical, 7)
                                 .background(.black.opacity(0.80), in: Capsule())
                                 .overlay(Capsule().strokeBorder(.orange.opacity(0.55), lineWidth: 0.8))
-                                .padding(.top, (showMissingKeyBanner || cameraEngine.isAEAFUserLocked || isAnalyzingDirector || activeSubjectLabel != nil || lockedSubject != nil) ? 62 : 14)
+                                .padding(.top, (viewModel.showMissingKeyBanner || cameraEngine.isAEAFUserLocked || viewModel.isAnalyzingDirector || activeSubjectLabel != nil || viewModel.lockedSubject != nil) ? 62 : 14)
                             Spacer()
                         }
                         .allowsHitTesting(false)

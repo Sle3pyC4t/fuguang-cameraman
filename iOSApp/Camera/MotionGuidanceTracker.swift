@@ -197,10 +197,10 @@ public final class MotionGuidanceTracker: ObservableObject {
         get { orientationModel.physicalOrientation }
         set {
             guard newValue != orientationModel.physicalOrientation else { return }
-            orientationLock.lock()
-            protectedInterfaceOrientation = newValue
-            physicalOrientationDetector.reset(to: newValue)
-            orientationLock.unlock()
+            orientationState.withLock { state in
+                state.protectedInterfaceOrientation = newValue
+                state.physicalOrientationDetector.reset(to: newValue)
+            }
             applyPhysicalOrientationChangeOnMain(newValue)
         }
     }
@@ -209,9 +209,7 @@ public final class MotionGuidanceTracker: ObservableObject {
     public var isFrontCamera: Bool = false {
         didSet {
             guard isFrontCamera != oldValue else { return }
-            orientationLock.lock()
-            protectedIsFrontCamera = isFrontCamera
-            orientationLock.unlock()
+            orientationState.withLock { $0.protectedIsFrontCamera = isFrontCamera }
             hasHorizonSample = false
             hasReliableHeading = false
             steadyHoldDetector.reset()
@@ -247,7 +245,15 @@ public final class MotionGuidanceTracker: ObservableObject {
     internal static let reticlePublishDeadband: Double = 0.008
     internal static let hapticCooldownSeconds: TimeInterval = 0.9
 
-    internal nonisolated(unsafe) let motionManager = CMMotionManager()
+    internal struct OrientationSensorState {
+        var physicalOrientationDetector = PhysicalOrientationDetector()
+        var protectedInterfaceOrientation: CameraInterfaceOrientation = .portrait
+        var protectedIsFrontCamera: Bool = false
+        var recentGyroSamples: [(timestamp: TimeInterval, omega: Double)] = []
+        var cachedStationaryPropped: Bool = false
+    }
+
+    internal let motionManagerState = LockedState(CMMotionManager())
     internal let motionQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.fuguang.cameraman.motion.queue"
@@ -263,12 +269,7 @@ public final class MotionGuidanceTracker: ObservableObject {
     internal var subjectDriftThresholdDegrees: Double = 35.0
     internal weak var attachedCameraEngine: CameraEngine?
 
-    internal let orientationLock = NSLock()
-    internal nonisolated(unsafe) var physicalOrientationDetector = PhysicalOrientationDetector()
-    internal nonisolated(unsafe) var protectedInterfaceOrientation: CameraInterfaceOrientation = .portrait
-    internal nonisolated(unsafe) var protectedIsFrontCamera: Bool = false
-    internal nonisolated(unsafe) var recentGyroSamples: [(timestamp: TimeInterval, omega: Double)] = []
-    internal nonisolated(unsafe) var cachedStationaryPropped: Bool = false
+    internal let orientationState = LockedState(OrientationSensorState())
 
     internal var latestOrientation: PortraitCameraOrientation?
     internal var lastReliableHeadingDegrees: Double = 0.0
@@ -278,7 +279,7 @@ public final class MotionGuidanceTracker: ObservableObject {
     internal var isInsideHorizonZeroBand: Bool = false
 
     internal var lastLockHapticTimestamp: TimeInterval = 0
-    internal nonisolated(unsafe) var hapticEngine: CHHapticEngine?
+    internal let hapticEngineState = LockedState<CHHapticEngine?>(nil)
 
     // MARK: - Initialization & Lifecycle
 
@@ -299,8 +300,8 @@ public final class MotionGuidanceTracker: ObservableObject {
     }
 
     deinit {
-        motionManager.stopDeviceMotionUpdates()
-        hapticEngine?.stop(completionHandler: nil)
+        motionManagerState.withLock { $0.stopDeviceMotionUpdates() }
+        hapticEngineState.withLock { $0?.stop(completionHandler: nil) }
     }
 
     /// Binds `CameraEngine` weakly so discrete gravity orientation changes forward automatically
@@ -312,6 +313,7 @@ public final class MotionGuidanceTracker: ObservableObject {
 
     /// Starts adaptive-cadence `CMMotionManager` sensor fusion (20Hz idle, 60Hz while guiding; zero privacy prompts).
     public func start() {
+        let motionManager = motionManagerState.read { $0 }
         guard motionManager.isDeviceMotionAvailable else { return }
         if motionManager.isDeviceMotionActive {
             syncMotionUpdateInterval()
@@ -359,14 +361,16 @@ public final class MotionGuidanceTracker: ObservableObject {
 
     /// Pauses `CMMotionManager` updates (e.g., when app backgrounds or Darkroom full-screen cover opens).
     public func stop() {
-        if motionManager.isDeviceMotionActive {
-            motionManager.stopDeviceMotionUpdates()
+        motionManagerState.withLock { manager in
+            if manager.isDeviceMotionActive {
+                manager.stopDeviceMotionUpdates()
+            }
         }
         if isTrackingActive {
             isTrackingActive = false
         }
         steadyHoldDetector.reset()
-        hapticEngine?.stop(completionHandler: nil)
+        hapticEngineState.withLock { $0?.stop(completionHandler: nil) }
     }
 
     // MARK: - Steady-Hold Auto-Trigger Coordination
@@ -422,7 +426,7 @@ public final class MotionGuidanceTracker: ObservableObject {
                 timestamp: ProcessInfo.processInfo.systemUptime
             )
         }
-        if let motion = motionManager.deviceMotion {
+        if let motion = motionManagerState.read({ $0.deviceMotion }) {
             let (activeInterface, frontCamera) = currentSensorContextSnapshot()
             let g = motion.gravity
             let gravity = GravityVector3(x: g.x, y: g.y, z: g.z)
@@ -452,42 +456,40 @@ public final class MotionGuidanceTracker: ObservableObject {
     /// Rolling 1.5s gyro RMS angular speed (`rad/s`) used by V4.0 Agent Studio to distinguish
     /// a stationary propped phone (`< 0.002 rad/s`) from a handheld phone (`>= 0.008 rad/s`).
     public var recentGyroRMS: Double {
-        orientationLock.lock()
-        defer { orientationLock.unlock() }
-        guard !recentGyroSamples.isEmpty else { return 0.0 }
-        let sumSq = recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
-        return (sumSq / Double(recentGyroSamples.count)).squareRoot()
+        orientationState.read { state in
+            guard !state.recentGyroSamples.isEmpty else { return 0.0 }
+            let sumSq = state.recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
+            return (sumSq / Double(state.recentGyroSamples.count)).squareRoot()
+        }
     }
 
     /// True when the phone has been physically stationary (`< 0.002 rad/s` RMS) over the recent
     /// `1.5s` window (e.g. propped against a cup/tripod); clears to `false` once handheld tremor
     /// exceeds `>= 0.008 rad/s`.
     public var isStationaryPropped: Bool {
-        orientationLock.lock()
-        defer { orientationLock.unlock() }
-        return cachedStationaryPropped
+        orientationState.read(\.cachedStationaryPropped)
     }
 
     internal nonisolated func recordGyroSampleOnMotionQueue(omega: Double, now: TimeInterval) {
         guard omega.isFinite else { return }
-        orientationLock.lock()
-        recentGyroSamples.append((timestamp: now, omega: omega))
-        let cutoff = now - 1.5
-        while let first = recentGyroSamples.first, first.timestamp < cutoff {
-            recentGyroSamples.removeFirst()
-        }
-        if let oldest = recentGyroSamples.first, (now - oldest.timestamp) >= 0.8, !recentGyroSamples.isEmpty {
-            let sumSq = recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
-            let rms = (sumSq / Double(recentGyroSamples.count)).squareRoot()
-            if cachedStationaryPropped {
-                if rms >= 0.008 {
-                    cachedStationaryPropped = false
+        orientationState.withLock { state in
+            state.recentGyroSamples.append((timestamp: now, omega: omega))
+            let cutoff = now - 1.5
+            while let first = state.recentGyroSamples.first, first.timestamp < cutoff {
+                state.recentGyroSamples.removeFirst()
+            }
+            if let oldest = state.recentGyroSamples.first, (now - oldest.timestamp) >= 0.8, !state.recentGyroSamples.isEmpty {
+                let sumSq = state.recentGyroSamples.reduce(0.0) { $0 + ($1.omega * $1.omega) }
+                let rms = (sumSq / Double(state.recentGyroSamples.count)).squareRoot()
+                if state.cachedStationaryPropped {
+                    if rms >= 0.008 {
+                        state.cachedStationaryPropped = false
+                    }
+                } else if rms < 0.002 {
+                    state.cachedStationaryPropped = true
                 }
-            } else if rms < 0.002 {
-                cachedStationaryPropped = true
             }
         }
-        orientationLock.unlock()
     }
 
     /// Computes the maximum angular drift in degrees (`max(|Δyaw|, |Δpitch|, |Δroll|)`) between

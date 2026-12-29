@@ -1,5 +1,6 @@
 import FuguangCore
 import SwiftUI
+@preconcurrency import UIKit
 
 /// Clean 2-tier Settings screen ("Look Pro, Operate Like a Fool"):
 /// - Main page: (1) AI 连接 (API Key + 1-tap 保存并测试), (2) 拍摄体验, (3) 高级与开发者设置 >
@@ -19,6 +20,7 @@ public struct SettingsView: View {
     @State private var revealAPIKey: Bool = false
     @State private var isTestingConnection: Bool = false
     @State private var connectionResult: ConnectionTestState = .idle
+    @State private var diagnosticsFeedback: String?
     @AppStorage("fuguang.enableSoundEffects") private var enableSoundEffects: Bool = true
 
     private enum ConnectionTestState: Equatable {
@@ -51,6 +53,7 @@ public struct SettingsView: View {
                 shootingExperienceSection
                 appUpdateAndInfoSection
                 advancedLinkSection
+                diagnosticsSection
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -355,6 +358,53 @@ public struct SettingsView: View {
                 )
             } label: {
                 Label("高级与开发者设置", systemImage: "slider.horizontal.3")
+            }
+        }
+    }
+
+    // MARK: - Section 5: Diagnostics & Troubleshooting (Auto-Redacted Logs)
+
+    private var diagnosticsSection: some View {
+        Section {
+            Button {
+                let text = FuguangLog.exportDiagnosticsText(appVersion: updateChecker.currentVersionDisplay)
+                UIPasteboard.general.string = text
+                showDiagnosticsFeedback("已复制诊断日志（API Key 已自动脱敏）")
+            } label: {
+                Label("复制最近诊断日志", systemImage: "doc.on.doc")
+            }
+
+            Button(role: .destructive) {
+                FuguangLog.clearBuffer()
+                showDiagnosticsFeedback("已清空本地诊断日志")
+            } label: {
+                Label("清空日志", systemImage: "trash")
+            }
+
+            if let feedback = diagnosticsFeedback {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                    Text(feedback)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("诊断与排障")
+        } footer: {
+            Text("仅保留最近 200 条本地运行记录，复制时会自动脱敏 API Key 与授权令牌。")
+        }
+    }
+
+    private func showDiagnosticsFeedback(_ message: String) {
+        diagnosticsFeedback = message
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if diagnosticsFeedback == message {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    diagnosticsFeedback = nil
+                }
             }
         }
     }

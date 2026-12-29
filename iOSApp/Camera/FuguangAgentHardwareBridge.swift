@@ -213,8 +213,11 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         let startYaw = startAttitude?.yawDegrees ?? 0.0
         var lastCapturedYaw = startYaw
 
-        if let first = try? await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder) {
+        do {
+            let first = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
             keyframes.append(AgentScanKeyframe(yawDegrees: 0.0, jpegData: first.jpegData, note: "起始角度 0°"))
+        } catch {
+            FuguangLog.warning("Handheld scan initial keyframe capture failed", error: error, category: .camera)
         }
 
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -227,7 +230,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             let deltaFromLast = abs(MotionMath.shortestAngleDeltaDegrees(from: lastCapturedYaw, to: currentAttitude.yawDegrees))
             if deltaFromLast >= 28.0 {
                 let relativeYaw = MotionMath.shortestAngleDeltaDegrees(from: startYaw, to: currentAttitude.yawDegrees)
-                if let frame = try? await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder) {
+                do {
+                    let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
                     keyframes.append(
                         AgentScanKeyframe(
                             yawDegrees: relativeYaw,
@@ -237,6 +241,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                     )
                     lastCapturedYaw = currentAttitude.yawDegrees
                     FuguangHapticsEngine.shared.playFilmRollDetent()
+                } catch {
+                    FuguangLog.warning("Handheld scan intermediate keyframe capture failed", error: error, category: .camera)
                 }
             }
         }

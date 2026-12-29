@@ -86,6 +86,7 @@ extension CameraEngine {
                         continuation.resume(returning: false)
                     }
                 } catch {
+                    FuguangLog.warning("Rear torch configuration failed", error: error, category: .camera)
                     continuation.resume(returning: false)
                 }
             }
@@ -246,22 +247,22 @@ extension CameraEngine {
         guard scaleDelta.isFinite, scaleDelta > 0 else { return }
         let delta = Double(scaleDelta)
 
-        gestureCoalesceLock.lock()
-        pendingPinchScaleProduct *= delta
-        let shouldSchedule = !isPinchZoomFlushScheduled
-        if shouldSchedule {
-            isPinchZoomFlushScheduled = true
+        let shouldSchedule = coalescingState.withLock { state -> Bool in
+            state.pendingPinchScaleProduct *= delta
+            guard !state.isPinchZoomFlushScheduled else { return false }
+            state.isPinchZoomFlushScheduled = true
+            return true
         }
-        gestureCoalesceLock.unlock()
 
         guard shouldSchedule else { return }
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            self.gestureCoalesceLock.lock()
-            let combinedDelta = self.pendingPinchScaleProduct
-            self.pendingPinchScaleProduct = 1.0
-            self.isPinchZoomFlushScheduled = false
-            self.gestureCoalesceLock.unlock()
+            let combinedDelta = self.coalescingState.withLock { state -> Double in
+                let value = state.pendingPinchScaleProduct
+                state.pendingPinchScaleProduct = 1.0
+                state.isPinchZoomFlushScheduled = false
+                return value
+            }
 
             guard combinedDelta.isFinite, combinedDelta > 0, abs(combinedDelta - 1.0) > 0.0005,
                   let device = self.activeDevice else {
@@ -279,22 +280,22 @@ extension CameraEngine {
     public func setExposureBias(_ bias: Float) {
         guard bias.isFinite else { return }
 
-        gestureCoalesceLock.lock()
-        pendingExposureBias = bias
-        let shouldSchedule = !isExposureBiasFlushScheduled
-        if shouldSchedule {
-            isExposureBiasFlushScheduled = true
+        let shouldSchedule = coalescingState.withLock { state -> Bool in
+            state.pendingExposureBias = bias
+            guard !state.isExposureBiasFlushScheduled else { return false }
+            state.isExposureBiasFlushScheduled = true
+            return true
         }
-        gestureCoalesceLock.unlock()
 
         guard shouldSchedule else { return }
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            self.gestureCoalesceLock.lock()
-            let targetBias = self.pendingExposureBias
-            self.pendingExposureBias = nil
-            self.isExposureBiasFlushScheduled = false
-            self.gestureCoalesceLock.unlock()
+            let targetBias = self.coalescingState.withLock { state -> Float? in
+                let value = state.pendingExposureBias
+                state.pendingExposureBias = nil
+                state.isExposureBiasFlushScheduled = false
+                return value
+            }
 
             guard let targetBias = targetBias, let device = self.activeDevice else { return }
             let clamped = min(max(targetBias, device.minExposureTargetBias), device.maxExposureTargetBias)
@@ -303,6 +304,7 @@ extension CameraEngine {
                 defer { device.unlockForConfiguration() }
                 device.setExposureTargetBias(clamped, completionHandler: nil)
             } catch {
+                FuguangLog.warning("Exposure bias lockForConfiguration failed", error: error, category: .camera)
                 self.publishErrorOnMain("调节曝光补偿失败：\(error.localizedDescription)")
             }
         }

@@ -87,9 +87,8 @@ public final class DockKitGimbalController: ObservableObject {
     private var latestPitchDeg: Double = 0.0
     private var motionSampleCount: UInt64 = 0
 
-    // Mechanical limits populated from `accessory.limits` (radians), falling back to safe Flow 2 Pro bounds.
-    private var yawLimitRangeDeg: ClosedRange<Double> = -180.0...180.0
-    private var pitchLimitRangeDeg: ClosedRange<Double> = -35.0...35.0
+    // Mechanical limits populated from `accessory.limits`, falling back to safe Flow 2 Pro bounds.
+    private var axisLimits: DockKitAxisLimits = .flow2ProDefault
 
     #if canImport(DockKit) && canImport(Spatial)
     private var activeAccessory: DockAccessory?
@@ -192,6 +191,7 @@ public final class DockKitGimbalController: ObservableObject {
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription
+            FuguangLog.error("DockKit tracking mode update failed", error: error, category: .dockkit)
             throw DockKitGimbalError.trackingModeFailed(error.localizedDescription)
         }
         #else
@@ -202,14 +202,18 @@ public final class DockKitGimbalController: ObservableObject {
     /// Re-synchronizes DockKit system tracking after `AVCaptureSession` swaps front/rear camera inputs.
     public func resyncSystemTrackingAfterCameraSwap() async {
         guard isConnected else { return }
-        try? await setSystemTracking(enabled: isSystemTrackingEnabled, framingMode: trackingMode)
+        do {
+            try await setSystemTracking(enabled: isSystemTrackingEnabled, framingMode: trackingMode)
+        } catch {
+            FuguangLog.warning("DockKit tracking resync after camera swap failed", error: error, category: .dockkit)
+        }
     }
 
     // MARK: - Relative Motorized Orientation Move
 
     /// Smoothly rotates the docked gimbal by relative `(yawDeltaDeg, pitchDeltaDeg)` degrees in Agent camera
     /// semantics (`+yaw` = pan right, `+pitch` = tilt up), compensating for `cameraPosition` (`.front` vs `.back`)
-    /// and clamping strictly against the connected accessory's real `limits`.
+    /// and clamping strictly against the connected accessory's real `limits` via `FuguangCore.DockKitAxisMapper`.
     public func moveRelative(
         yawDeltaDeg: Double,
         pitchDeltaDeg: Double,
@@ -221,19 +225,23 @@ public final class DockKitGimbalController: ObservableObject {
             throw DockKitGimbalError.notConnected
         }
 
-        let safeYawInput = yawDeltaDeg.isFinite ? yawDeltaDeg : 0.0
-        let safePitchInput = pitchDeltaDeg.isFinite ? pitchDeltaDeg : 0.0
         let clampedDuration = Self.clamp(durationSeconds.isFinite ? durationSeconds : 0.7, min: 0.25, max: 3.0)
-
-        // Clamp against real mechanical range relative to current orientation so we never slam stops.
-        let yawSpan = max(10.0, yawLimitRangeDeg.upperBound - yawLimitRangeDeg.lowerBound)
-        let clampedYaw = Self.clamp(safeYawInput, min: -min(180.0, yawSpan), max: min(180.0, yawSpan))
-        let targetPitch = Self.clamp(latestPitchDeg + safePitchInput, min: pitchLimitRangeDeg.lowerBound, max: pitchLimitRangeDeg.upperBound)
-        let clampedPitch = targetPitch - latestPitchDeg
+        let mapped = DockKitAxisMapper.agentDeltaToDockKitRadians(
+            yawDeltaDeg: yawDeltaDeg,
+            pitchDeltaDeg: pitchDeltaDeg,
+            isFrontCamera: cameraPosition == .front,
+            currentYawRad: latestYawDeg * .pi / 180.0,
+            currentPitchRad: latestPitchDeg * .pi / 180.0,
+            limits: axisLimits
+        )
 
         // Disable system tracking and allow 200ms daemon motor handoff so `setOrientation` never fails `.busy`.
         if isSystemTrackingEnabled {
-            try? await DockAccessoryManager.shared.setSystemTrackingEnabled(false)
+            do {
+                try await DockAccessoryManager.shared.setSystemTrackingEnabled(false)
+            } catch {
+                FuguangLog.warning("DockKit failed to disable system tracking before move", error: error, category: .dockkit)
+            }
             isSystemTrackingEnabled = false
             trackingMode = .manual
             try await Task.sleep(nanoseconds: UInt64(Self.trackingHandoffDelaySeconds * 1_000_000_000))
@@ -254,11 +262,7 @@ public final class DockKitGimbalController: ObservableObject {
         }
 
         let samplesBeforeMove = motionSampleCount
-        let dockVector = Self.agentDeltaToDockKitVector(
-            yawDeg: clampedYaw,
-            pitchDeg: clampedPitch,
-            cameraPosition: cameraPosition
-        )
+        let dockVector = Vector3D(x: mapped.pitchRad, y: mapped.yawRad, z: mapped.rollRad)
         let durationMs = Int((clampedDuration * 1000.0).rounded())
 
         isMoving = true
@@ -282,6 +286,7 @@ public final class DockKitGimbalController: ObservableObject {
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = error.localizedDescription
+            FuguangLog.error("DockKit setOrientation failed", error: error, category: .dockkit)
             throw DockKitGimbalError.orientationCommandFailed(error.localizedDescription)
         }
 
@@ -289,8 +294,12 @@ public final class DockKitGimbalController: ObservableObject {
         try await Task.sleep(nanoseconds: UInt64(settleSeconds * 1_000_000_000))
 
         if motionSampleCount == samplesBeforeMove {
-            let estimatedYaw = Self.wrapDegrees(latestYawDeg + clampedYaw)
-            let estimatedPitch = Self.clamp(latestPitchDeg + clampedPitch, min: pitchLimitRangeDeg.lowerBound, max: pitchLimitRangeDeg.upperBound)
+            let estimatedYaw = Self.wrapDegrees(latestYawDeg + mapped.clampedYawDeg)
+            let estimatedPitch = Self.clamp(
+                latestPitchDeg + mapped.clampedPitchDeg,
+                min: axisLimits.minPitchDeg,
+                max: axisLimits.maxPitchDeg
+            )
             updateAngles(yawDeg: estimatedYaw, pitchDeg: estimatedPitch)
         }
 
@@ -313,13 +322,17 @@ public final class DockKitGimbalController: ObservableObject {
             throw DockKitGimbalError.notConnected
         }
 
-        // Compute safe symmetric span within real accessory yaw limits (default ±55°).
-        let maxLeft = min(55.0, max(20.0, abs(yawLimitRangeDeg.lowerBound) * 0.85))
-        let maxRight = min(55.0, max(20.0, abs(yawLimitRangeDeg.upperBound) * 0.85))
-        let targetAngles: [Double] = [-maxLeft, 0.0, maxRight]
+        let targetAngles = DockKitAxisMapper.safeSweepTargetYawDegrees(
+            currentYawDeg: 0.0,
+            limits: axisLimits
+        )
 
         if isSystemTrackingEnabled {
-            try? await DockAccessoryManager.shared.setSystemTrackingEnabled(false)
+            do {
+                try await DockAccessoryManager.shared.setSystemTrackingEnabled(false)
+            } catch {
+                FuguangLog.warning("DockKit failed to disable system tracking before sweep", error: error, category: .dockkit)
+            }
             isSystemTrackingEnabled = false
             trackingMode = .manual
             try await Task.sleep(nanoseconds: UInt64(Self.trackingHandoffDelaySeconds * 1_000_000_000))
@@ -349,29 +362,37 @@ public final class DockKitGimbalController: ObservableObject {
                     AgentScanKeyframe(
                         yawDegrees: targetAngle,
                         jpegData: jpegData,
-                        note: Self.scanDirectionNote(for: targetAngle)
+                        note: DockKitAxisMapper.scanDirectionNote(for: targetAngle)
                     )
                 )
             }
         } catch {
             if abs(currentOffsetDeg) >= 1.0, isConnected {
-                _ = try? await moveRelative(
-                    yawDeltaDeg: -currentOffsetDeg,
-                    pitchDeltaDeg: 0.0,
-                    cameraPosition: cameraPosition,
-                    durationSeconds: 0.65
-                )
+                do {
+                    _ = try await moveRelative(
+                        yawDeltaDeg: -currentOffsetDeg,
+                        pitchDeltaDeg: 0.0,
+                        cameraPosition: cameraPosition,
+                        durationSeconds: 0.65
+                    )
+                } catch {
+                    FuguangLog.warning("DockKit failed to re-center after aborted sweep", error: error, category: .dockkit)
+                }
             }
             throw error
         }
 
         if abs(currentOffsetDeg) >= 1.0, isConnected {
-            _ = try? await moveRelative(
-                yawDeltaDeg: -currentOffsetDeg,
-                pitchDeltaDeg: 0.0,
-                cameraPosition: cameraPosition,
-                durationSeconds: 0.65
-            )
+            do {
+                _ = try await moveRelative(
+                    yawDeltaDeg: -currentOffsetDeg,
+                    pitchDeltaDeg: 0.0,
+                    cameraPosition: cameraPosition,
+                    durationSeconds: 0.65
+                )
+            } catch {
+                FuguangLog.warning("DockKit failed to re-center after sweep", error: error, category: .dockkit)
+            }
         }
 
         return keyframes
@@ -380,26 +401,9 @@ public final class DockKitGimbalController: ObservableObject {
         #endif
     }
 
-    // MARK: - Coordinate Mapping (Tested / Pure)
-
-    #if canImport(DockKit) && canImport(Spatial)
-    /// Converts Agent camera-motion deltas (`+yaw` = camera RIGHT, `+pitch` = camera UP) into
-    /// DockKit right-handed `Spatial.Vector3D` radians (`+x` = pitch down, `+y` = yaw CCW/left),
-    /// flipping pitch sign automatically when the front-facing selfie camera is active.
-    internal static func agentDeltaToDockKitVector(
-        yawDeg: Double,
-        pitchDeg: Double,
-        cameraPosition: AVCaptureDevice.Position
-    ) -> Vector3D {
-        let degToRad = Double.pi / 180.0
-        let dockYawRad = -yawDeg * degToRad
-        let pitchSign: Double = (cameraPosition == .front) ? 1.0 : -1.0
-        let dockPitchRad = pitchSign * pitchDeg * degToRad
-        return Vector3D(x: dockPitchRad, y: dockYawRad, z: 0.0)
-    }
-
     // MARK: - Private DockKit Handlers
 
+    #if canImport(DockKit) && canImport(Spatial)
     private func handleAccessoryStateChange(_ event: DockAccessory.StateChange) {
         switch event.state {
         case .docked:
@@ -424,30 +428,24 @@ public final class DockKitGimbalController: ObservableObject {
         trackingMode = isSystemTrackingEnabled ? .automatic : .manual
         lastErrorMessage = nil
 
-        if let limits = try? accessory.limits {
+        do {
+            let limits = try accessory.limits
             supportsPan = (limits.yaw != nil)
             supportsTilt = (limits.pitch != nil)
             supportsRoll = (limits.roll != nil)
-            if let yawLimit = limits.yaw {
-                let lo = yawLimit.positionRange.lowerBound * 180.0 / .pi
-                let hi = yawLimit.positionRange.upperBound * 180.0 / .pi
-                if lo.isFinite, hi.isFinite, hi > lo {
-                    yawLimitRangeDeg = lo...hi
-                }
-            }
-            if let pitchLimit = limits.pitch {
-                let lo = pitchLimit.positionRange.lowerBound * 180.0 / .pi
-                let hi = pitchLimit.positionRange.upperBound * 180.0 / .pi
-                if lo.isFinite, hi.isFinite, hi > lo {
-                    pitchLimitRangeDeg = lo...hi
-                }
-            }
-        } else {
+            let defaults = DockKitAxisLimits.flow2ProDefault
+            axisLimits = DockKitAxisLimits(
+                minYawRad: limits.yaw?.positionRange.lowerBound ?? defaults.minYawRad,
+                maxYawRad: limits.yaw?.positionRange.upperBound ?? defaults.maxYawRad,
+                minPitchRad: limits.pitch?.positionRange.lowerBound ?? defaults.minPitchRad,
+                maxPitchRad: limits.pitch?.positionRange.upperBound ?? defaults.maxPitchRad
+            )
+        } catch {
+            FuguangLog.warning("DockKit accessory limits unavailable; using Flow 2 Pro defaults", error: error, category: .dockkit)
             supportsPan = true
             supportsTilt = true
             supportsRoll = false
-            yawLimitRangeDeg = -180.0...180.0
-            pitchLimitRangeDeg = -35.0...35.0
+            axisLimits = .flow2ProDefault
         }
 
         startMotionStream(for: accessory)
@@ -532,8 +530,7 @@ public final class DockKitGimbalController: ObservableObject {
         if isMoving { isMoving = false }
         latestYawDeg = 0.0
         latestPitchDeg = 0.0
-        yawLimitRangeDeg = -180.0...180.0
-        pitchLimitRangeDeg = -35.0...35.0
+        axisLimits = .flow2ProDefault
         if currentYawDeg != 0.0 { currentYawDeg = 0.0 }
         if currentPitchDeg != 0.0 { currentPitchDeg = 0.0 }
         if trackingMode != .automatic { trackingMode = .automatic }
@@ -564,16 +561,5 @@ public final class DockKitGimbalController: ObservableObject {
         if wrapped > 180.0 { wrapped -= 360.0 }
         if wrapped < -180.0 { wrapped += 360.0 }
         return wrapped
-    }
-
-    private static func scanDirectionNote(for angleDeg: Double) -> String {
-        let rounded = Int(angleDeg.rounded())
-        if abs(rounded) <= 8 {
-            return "正前方 0°"
-        } else if rounded < 0 {
-            return "左侧 \(abs(rounded))°"
-        } else {
-            return "右侧 \(rounded)°"
-        }
     }
 }
