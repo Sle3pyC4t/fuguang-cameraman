@@ -121,9 +121,7 @@ extension CameraEngine {
         isSessionConfigured = true
 
         let initialTelemetry = snapshotHardwareTelemetry(from: device, capabilities: probedCapabilities)
-        telemetryLock.lock()
-        latestTelemetry = initialTelemetry
-        telemetryLock.unlock()
+        telemetryState.withLock { $0.latestTelemetry = initialTelemetry }
 
         let effectiveFmt = resolveEffectiveCaptureFormat(requested: cachedCaptureFormat, device: device)
         let flashSupported = photoOutput.supportedFlashModes.contains(.on)
