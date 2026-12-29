@@ -68,7 +68,7 @@ public final class CameraEngine: NSObject, ObservableObject {
     @Published public var isSilentAutoRecoveryEnabled: Bool = true
 
     /// When `true` (default), front-camera saved photos match the mirrored selfie viewfinder preview.
-    @Published public var mirrorFrontCameraPhotos: Bool = true {
+    @Published public var mirrorFrontCameraPhotos: Bool = false {
         didSet {
             guard mirrorFrontCameraPhotos != oldValue else { return }
             syncMirrorFrontCameraPhotosToSessionQueue(mirrorFrontCameraPhotos)

@@ -6,6 +6,7 @@ import Security
 /// Well-known Keychain item identifiers used by 扶光 (Fuguang) AI Cameraman.
 public enum FuguangSecretKey: Sendable {
     public static let deepSeekAPIKey = "com.fuguang.cameraman.deepseek.apiKey"
+    public static let qwenDashScopeAPIKey = "com.fuguang.cameraman.qwen.dashscope.apiKey"
 }
 
 /// Errors surfaced by `KeychainStore`.
@@ -44,6 +45,18 @@ public extension SecretStoreProtocol {
 
     func deleteDeepSeekAPIKey() throws {
         try delete(forKey: FuguangSecretKey.deepSeekAPIKey)
+    }
+
+    func saveQwenAPIKey(_ apiKey: String) throws {
+        try save(apiKey, forKey: FuguangSecretKey.qwenDashScopeAPIKey)
+    }
+
+    func readQwenAPIKey() throws -> String? {
+        try read(forKey: FuguangSecretKey.qwenDashScopeAPIKey)
+    }
+
+    func deleteQwenAPIKey() throws {
+        try delete(forKey: FuguangSecretKey.qwenDashScopeAPIKey)
     }
 }
 

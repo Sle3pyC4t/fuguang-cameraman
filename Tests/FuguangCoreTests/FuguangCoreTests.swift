@@ -53,6 +53,10 @@ final class FuguangCoreTests: XCTestCase {
         await assertSuitePassed(id: "diagnostics_hardware_math")
     }
 
+    func testQwenRealtimeSuite() async {
+        await assertSuitePassed(id: "qwen_realtime")
+    }
+
     // MARK: - Bridge Helper
 
     private func assertSuitePassed(

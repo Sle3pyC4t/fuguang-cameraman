@@ -57,6 +57,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     internal var activeStudioLightWarmth: StudioLightWarmth = .warm
     internal var activeStudioLightIntensity: Double = 0.0
     internal var isStudioActive: Bool = false
+    /// True while V5.0 Qwen Realtime owns full-duplex `.voiceChat` audio (`RealtimeAudioEngine`)
+    /// so `FuguangVoiceDirector` TTS never stomps on the live voice session.
+    internal var isRealtimeAudioManagedExternally: Bool = false
 
 
     // MARK: - Init
@@ -80,11 +83,16 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
     // MARK: - Studio Session Lifecycle Helpers (Called by AgentStudioViewModel / ViewfinderScreen)
 
-    /// Activates Studio audio, 30/15fps thermal profile, and ensures `MotionGuidanceTracker` is streaming.
-    public func enterStudioSession() {
+    /// Activates Studio thermal profile and ensures `MotionGuidanceTracker` is streaming.
+    /// Pass `useRealtimeAudio: true` in V5.0 Qwen-Omni Realtime mode so `RealtimeAudioEngine` retains
+    /// exclusive ownership of `AVAudioSession` instead of `FuguangVoiceDirector`.
+    public func enterStudioSession(useRealtimeAudio: Bool = false) {
         isStudioActive = true
+        isRealtimeAudioManagedExternally = useRealtimeAudio
         voiceDirector.environmentPolicy = environmentPolicy
-        voiceDirector.activateStudioAudioSession()
+        if !useRealtimeAudio {
+            voiceDirector.activateStudioAudioSession()
+        }
         motionTracker.setAutoSteadyPaused(true)
         refreshThermalProfileForCurrentLens()
     }
@@ -93,7 +101,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     public func exitStudioSession() async {
         isStudioActive = false
         interruptGeneration &+= 1
-        voiceDirector.deactivateStudioAudioSession()
+        if !isRealtimeAudioManagedExternally {
+            voiceDirector.deactivateStudioAudioSession()
+        }
+        isRealtimeAudioManagedExternally = false
         _ = await cameraEngine.setRearTorchLevel(0.0)
         activeStudioLightMode = .off
         activeStudioLightIntensity = 0.0
@@ -170,13 +181,17 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 snapshot.phase = .scanning
                 snapshot.latestSubtitle = announcement
             }
-            voiceDirector.speakWhileActing(announcement)
+            if !isRealtimeAudioManagedExternally {
+                voiceDirector.speakWhileActing(announcement)
+            }
             let cameraPos = cameraEngine.cameraPosition
             let frames = try await dockKit.sweepScan(cameraPosition: cameraPos) { [cameraEngine] in
                 let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
                 return encoded.jpegData
             }
-            await voiceDirector.awaitOngoingSpeech()
+            if !isRealtimeAudioManagedExternally {
+                await voiceDirector.awaitOngoingSpeech()
+            }
             return frames
         }
 
@@ -202,7 +217,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
-        _ = await voiceDirector.speak(speech)
+        if !isRealtimeAudioManagedExternally {
+            _ = await voiceDirector.speak(speech)
+        }
         guard generation == interruptGeneration, !Task.isCancelled else {
             let fallback = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
             return [AgentScanKeyframe(yawDegrees: 0.0, jpegData: fallback.jpegData, note: "扫视已打断")]
@@ -273,7 +290,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 snapshot.phase = .movingCamera
                 if !speech.isEmpty { snapshot.latestSubtitle = speech }
             }
-            if !speech.isEmpty {
+            if !speech.isEmpty && !isRealtimeAudioManagedExternally {
                 voiceDirector.speakWhileActing(speech)
             }
             let settled = try await dockKit.moveRelative(
@@ -282,7 +299,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 cameraPosition: cameraEngine.cameraPosition,
                 durationSeconds: 0.7
             )
-            await voiceDirector.awaitOngoingSpeech()
+            if !isRealtimeAudioManagedExternally {
+                await voiceDirector.awaitOngoingSpeech()
+            }
             let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
             return AgentMoveResult(
                 movedByGimbal: true,
@@ -297,7 +316,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         if role == .soloPropped {
             if let speech = whileActingSpeech?.trimmingCharacters(in: .whitespacesAndNewlines), !speech.isEmpty {
                 emitTransientSnapshot { snapshot in snapshot.latestSubtitle = speech }
-                _ = await voiceDirector.speak(speech)
+                if !isRealtimeAudioManagedExternally {
+                    _ = await voiceDirector.speak(speech)
+                }
             }
             let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
             return AgentMoveResult(
@@ -328,7 +349,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
-        _ = await voiceDirector.speak(spokenHint)
+        if !isRealtimeAudioManagedExternally {
+            _ = await voiceDirector.speak(spokenHint)
+        }
 
         var reachedTarget = false
         if generation == interruptGeneration, !Task.isCancelled, direction != .holdStill, let start = startAttitude {
@@ -529,12 +552,15 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     // MARK: - AgentHardwareBridge: Post-Shutter Comfort, Interrupt & Snapshot Forwarding
 
     public func playImmediatePostShutterComfort() async {
+        guard !isRealtimeAudioManagedExternally else { return }
         voiceDirector.playShortComfortCue()
     }
 
     public func interruptSpeechAndWait() async {
         interruptGeneration &+= 1
-        voiceDirector.interrupt()
+        if !isRealtimeAudioManagedExternally {
+            voiceDirector.interrupt()
+        }
     }
 
     public func onSnapshotUpdated(_ snapshot: AgentSessionSnapshot) async {

@@ -274,7 +274,7 @@ internal struct SessionRuntimeState {
     var cachedVirtualBlurRadius: Double = 0.0
     var cachedCameraPosition: AVCaptureDevice.Position = .back
     var cachedAEAFUserLocked: Bool = false
-    var cachedMirrorFrontPhotos: Bool = true
+    var cachedMirrorFrontPhotos: Bool = false
     var cachedFlashMode: CameraFlashMode = .auto
     var cachedCaptureAspectRatio: CaptureAspectRatio = .ratio4x3
     var inFlightPhotoCaptures: [Int64: PhotoCaptureDelegateAdapter] = [:]

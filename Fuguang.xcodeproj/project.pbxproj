@@ -61,6 +61,8 @@
 		AA1000520000000000000001 /* LockedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000520000000000000001 /* LockedState.swift */; };
 		AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000530000000000000001 /* DarkroomViewModel.swift */; };
 		AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000540000000000000001 /* ViewfinderViewModel.swift */; };
+		AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000550000000000000001 /* RealtimeAudioEngine.swift */; };
+		AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000560000000000000001 /* SettingsQwenSection.swift */; };
 		AA2000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000010000000000000001 /* Assets.xcassets */; };
 		AA3000010000000000000001 /* FuguangCore in Frameworks */ = {isa = PBXBuildFile; productRef = FF1000010000000000000001 /* FuguangCore */; };
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
@@ -124,6 +126,8 @@
 		BB1000520000000000000001 /* LockedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedState.swift; sourceTree = "<group>"; };
 		BB1000530000000000000001 /* DarkroomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomViewModel.swift; sourceTree = "<group>"; };
 		BB1000540000000000000001 /* ViewfinderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderViewModel.swift; sourceTree = "<group>"; };
+		BB1000550000000000000001 /* RealtimeAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeAudioEngine.swift; sourceTree = "<group>"; };
+		BB1000560000000000000001 /* SettingsQwenSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsQwenSection.swift; sourceTree = "<group>"; };
 		BB2000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
@@ -264,6 +268,7 @@
 		DD1000080000000000000001 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				BB1000560000000000000001 /* SettingsQwenSection.swift */,
 				BB1000120000000000000001 /* SettingsView.swift */,
 			);
 			path = Settings;
@@ -300,6 +305,7 @@
 			isa = PBXGroup;
 			children = (
 				BB1000260000000000000001 /* FuguangVoiceDirector.swift */,
+				BB1000550000000000000001 /* RealtimeAudioEngine.swift */,
 				BB1000160000000000000001 /* SpeechCommandRecognizer.swift */,
 			);
 			path = Speech;
@@ -462,6 +468,8 @@
 				AA1000520000000000000001 /* LockedState.swift in Sources */,
 				AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */,
 				AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */,
+				AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */,
+				AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

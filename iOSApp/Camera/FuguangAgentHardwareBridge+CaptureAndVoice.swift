@@ -7,6 +7,26 @@ import Vision
 
 extension FuguangAgentHardwareBridge {
 
+    // MARK: - V5.0 Qwen-Omni Realtime Video Frame Pump
+
+    /// Captures a fresh upright viewfinder frame sized for V5.0 Qwen-Omni Realtime `input_image_buffer.append`
+    /// (`maxEdge: 640`, guaranteed raw JPEG `<= 150 KB` so Base64 stays strictly `<= 205 KB < 256 KB`).
+    public func captureRealtimeVideoFrameJPEG() async -> Data? {
+        let primaryPreset = ImageEncodingPreset(maxEdge: 640, jpegQuality: 0.72, detail: .low)
+        do {
+            let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: primaryPreset)
+            if encoded.jpegData.count <= 150_000 {
+                return encoded.jpegData
+            }
+            let compactPreset = ImageEncodingPreset(maxEdge: 512, jpegQuality: 0.60, detail: .low)
+            let compact = try await cameraEngine.captureCurrentPreviewForAI(preset: compactPreset)
+            return compact.jpegData.count <= 150_000 ? compact.jpegData : nil
+        } catch {
+            FuguangLog.warning("Realtime video frame capture failed", error: error, category: .camera)
+            return nil
+        }
+    }
+
     // MARK: - AgentHardwareBridge: Speak, Listen & Dual-Trigger Wait
 
     public func speakAndDirect(
@@ -23,9 +43,11 @@ extension FuguangAgentHardwareBridge {
                 snapshot.phase = .speaking
                 snapshot.latestSubtitle = trimmed
             }
-            let finished = await voiceDirector.speak(trimmed)
-            guard finished, generation == interruptGeneration, !Task.isCancelled else {
-                return AgentSpeakResult(heardReply: nil, interrupted: true, timedOut: false)
+            if !isRealtimeAudioManagedExternally {
+                let finished = await voiceDirector.speak(trimmed)
+                guard finished, generation == interruptGeneration, !Task.isCancelled else {
+                    return AgentSpeakResult(heardReply: nil, interrupted: true, timedOut: false)
+                }
             }
         }
 
@@ -82,8 +104,11 @@ extension FuguangAgentHardwareBridge {
         }
 
         // 1. Optional pre-capture cue spoken right before the countdown.
-        if let line = preSpeech?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty {
-            let spoke = await voiceDirector.speak(line)
+        //    When preSpeech is nil/empty AND countdownFrom == 0 (e.g. V5.0 Qwen Realtime counting natively),
+        //    skip voiceDirector TTS completely and fire physical shutter in 0ms!
+        let trimmedPreSpeech = preSpeech?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedPreSpeech.isEmpty && !isRealtimeAudioManagedExternally {
+            let spoke = await voiceDirector.speak(trimmedPreSpeech)
             if !spoke || generation != interruptGeneration || Task.isCancelled {
                 throw CancellationError()
             }
@@ -124,14 +149,22 @@ extension FuguangAgentHardwareBridge {
                     }
                 }
 
-                let spoke = await voiceDirector.speak("\(tick)")
-                guard spoke, generation == interruptGeneration, !Task.isCancelled else {
-                    activePulseTask?.cancel()
-                    throw CancellationError()
-                }
+                if isRealtimeAudioManagedExternally {
+                    try? await Task.sleep(nanoseconds: 850_000_000)
+                    guard generation == interruptGeneration, !Task.isCancelled else {
+                        activePulseTask?.cancel()
+                        throw CancellationError()
+                    }
+                } else {
+                    let spoke = await voiceDirector.speak("\(tick)")
+                    guard spoke, generation == interruptGeneration, !Task.isCancelled else {
+                        activePulseTask?.cancel()
+                        throw CancellationError()
+                    }
 
-                if tick > 1 {
-                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    if tick > 1 {
+                        try? await Task.sleep(nanoseconds: 180_000_000)
+                    }
                 }
             }
 

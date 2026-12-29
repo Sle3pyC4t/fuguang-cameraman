@@ -110,7 +110,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         do {
             try session.setCategory(
                 .playAndRecord,
-                mode: .default,
+                mode: .voiceChat,
                 options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             )
             try session.setActive(true)

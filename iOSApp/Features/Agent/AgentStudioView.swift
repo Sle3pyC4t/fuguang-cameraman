@@ -87,7 +87,7 @@ public struct AgentStudioView: View {
                                 .transition(.move(edge: .top).combined(with: .opacity))
                         }
 
-                        if viewModel.showMissingKeyAlert && !viewModel.settings.hasAPIKey {
+                        if viewModel.showMissingKeyAlert && !viewModel.hasActiveProviderCredentials {
                             missingAPIKeyBanner
                                 .transition(.move(edge: .top).combined(with: .opacity))
                         }

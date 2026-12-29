@@ -64,7 +64,12 @@ public final class AppSettings: ObservableObject {
         static let isProMode = "com.fuguang.cameraman.settings.isProMode"
         static let hapticsEnabled = "com.fuguang.cameraman.settings.hapticsEnabled"
         static let showGridOverlay = "com.fuguang.cameraman.settings.showGridOverlay"
-        static let mirrorFrontCameraPhotos = "com.fuguang.cameraman.settings.mirrorFrontCameraPhotos"
+        static let mirrorFrontCameraPhotosV2 = "com.fuguang.cameraman.settings.mirrorFrontCameraPhotosV2"
+        static let agentBrainProvider = "com.fuguang.cameraman.settings.agentBrainProvider"
+        static let qwenWorkspaceID = "com.fuguang.cameraman.settings.qwenWorkspaceID"
+        static let qwenRegion = "com.fuguang.cameraman.settings.qwenRegion"
+        static let qwenCustomWSSURL = "com.fuguang.cameraman.settings.qwenCustomWSSURL"
+        static let qwenVoice = "com.fuguang.cameraman.settings.qwenVoice"
     }
 
     // MARK: - Dependencies
@@ -78,8 +83,52 @@ public final class AppSettings: ObservableObject {
     /// DeepSeek API Key cached in memory after async Keychain hydration.
     @Published public private(set) var apiKey: String = ""
 
+    /// Alibaba Cloud Bailian DashScope API Key cached in memory after async Keychain hydration.
+    @Published public private(set) var qwenAPIKey: String = ""
+
     /// Whether Keychain hydration has completed.
     @Published public private(set) var hasLoadedAPIKey: Bool = false
+
+    /// Active AI Cameraman brain backend (defaults to Qwen-Omni full-duplex realtime).
+    @Published public var agentBrainProvider: AgentBrainProvider {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(agentBrainProvider.rawValue, forKey: DefaultsKey.agentBrainProvider)
+        }
+    }
+
+    /// Alibaba Cloud Bailian dedicated Workspace ID (e.g. `llm-xxxxxxxx`).
+    @Published public var qwenWorkspaceID: String {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(qwenWorkspaceID.trimmingCharacters(in: .whitespacesAndNewlines), forKey: DefaultsKey.qwenWorkspaceID)
+        }
+    }
+
+    /// Bailian regional WebSocket endpoint (`.beijing`, `.singapore`, or `.custom`).
+    @Published public var qwenRegion: QwenRegion {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(qwenRegion.rawValue, forKey: DefaultsKey.qwenRegion)
+        }
+    }
+
+    /// Custom encrypted `wss://` endpoint used when `qwenRegion == .custom`.
+    @Published public var qwenCustomWSSURL: String {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(qwenCustomWSSURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: DefaultsKey.qwenCustomWSSURL)
+        }
+    }
+
+    /// Qwen-Omni Realtime speaker voice ID (defaults to `Tina`).
+    @Published public var qwenVoice: String {
+        didSet {
+            guard !isBootstrapping else { return }
+            let trimmed = qwenVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaults.set(trimmed.isEmpty ? QwenRealtimeConfiguration.defaultVoice : trimmed, forKey: DefaultsKey.qwenVoice)
+        }
+    }
 
     /// Last Keychain persistence error, if any.
     @Published public var lastKeychainError: String?
@@ -181,11 +230,11 @@ public final class AppSettings: ObservableObject {
         }
     }
 
-    /// Mirrors saved front-camera selfie photos so they match the live mirrored preview (default `true`).
+    /// Mirrors saved front-camera selfie photos (defaults to `false` via V2 key so text is never backwards).
     @Published public var mirrorFrontCameraPhotos: Bool {
         didSet {
             guard !isBootstrapping else { return }
-            defaults.set(mirrorFrontCameraPhotos, forKey: DefaultsKey.mirrorFrontCameraPhotos)
+            defaults.set(mirrorFrontCameraPhotos, forKey: DefaultsKey.mirrorFrontCameraPhotosV2)
         }
     }
 
@@ -203,6 +252,26 @@ public final class AppSettings: ObservableObject {
             ?? DeepSeekConfiguration.defaultBaseURL.absoluteString
         self.modelName = defaults.string(forKey: DefaultsKey.modelName)
             ?? DeepSeekConfiguration.defaultModel
+
+        if let rawProvider = defaults.string(forKey: DefaultsKey.agentBrainProvider),
+           let parsedProvider = AgentBrainProvider(rawValue: rawProvider) {
+            self.agentBrainProvider = parsedProvider
+        } else {
+            self.agentBrainProvider = .qwenOmniRealtime
+        }
+
+        self.qwenWorkspaceID = defaults.string(forKey: DefaultsKey.qwenWorkspaceID) ?? ""
+
+        if let rawRegion = defaults.string(forKey: DefaultsKey.qwenRegion),
+           let parsedRegion = QwenRegion(rawValue: rawRegion) {
+            self.qwenRegion = parsedRegion
+        } else {
+            self.qwenRegion = .beijing
+        }
+
+        self.qwenCustomWSSURL = defaults.string(forKey: DefaultsKey.qwenCustomWSSURL) ?? ""
+        let storedVoice = defaults.string(forKey: DefaultsKey.qwenVoice)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.qwenVoice = storedVoice.isEmpty ? QwenRealtimeConfiguration.defaultVoice : storedVoice
 
         if let rawMode = defaults.string(forKey: DefaultsKey.directorMode),
            let parsedMode = DirectorOperatingMode(rawValue: rawMode) {
@@ -251,10 +320,10 @@ public final class AppSettings: ObservableObject {
             self.showGridOverlay = false
         }
 
-        if defaults.object(forKey: DefaultsKey.mirrorFrontCameraPhotos) != nil {
-            self.mirrorFrontCameraPhotos = defaults.bool(forKey: DefaultsKey.mirrorFrontCameraPhotos)
+        if defaults.object(forKey: DefaultsKey.mirrorFrontCameraPhotosV2) != nil {
+            self.mirrorFrontCameraPhotos = defaults.bool(forKey: DefaultsKey.mirrorFrontCameraPhotosV2)
         } else {
-            self.mirrorFrontCameraPhotos = true
+            self.mirrorFrontCameraPhotos = false
         }
 
         self.isBootstrapping = false
@@ -262,25 +331,54 @@ public final class AppSettings: ObservableObject {
 
     // MARK: - Async Keychain Hydration & Persistence
 
-    /// Loads the DeepSeek API Key off the main thread so cold-start camera preview stays < 0.5s.
+    /// Loads both DeepSeek and Bailian Qwen API Keys off the main thread so cold-start camera preview stays < 0.5s.
     public func loadAPIKeyAsync() async {
         let store = self.secretStore
-        let loaded: Result<String?, Error> = await Task.detached(priority: .utility) {
+        let loaded: Result<(deepseek: String?, qwen: String?), Error> = await Task.detached(priority: .utility) {
             do {
-                return .success(try store.readDeepSeekAPIKey())
+                let ds = try store.readDeepSeekAPIKey()
+                let qw = try store.readQwenAPIKey()
+                return .success((deepseek: ds, qwen: qw))
             } catch {
                 return .failure(error)
             }
         }.value
 
         switch loaded {
-        case .success(let value):
-            self.apiKey = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        case .success(let keys):
+            self.apiKey = keys.deepseek?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.qwenAPIKey = keys.qwen?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             self.lastKeychainError = nil
         case .failure(let error):
             self.lastKeychainError = error.localizedDescription
         }
         self.hasLoadedAPIKey = true
+    }
+
+    /// Saves (or deletes when empty) the Bailian Qwen DashScope API Key securely in Keychain.
+    @discardableResult
+    public func saveQwenAPIKey(_ newKey: String) -> Bool {
+        let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if trimmed.isEmpty {
+                try secretStore.deleteQwenAPIKey()
+                self.qwenAPIKey = ""
+            } else {
+                try secretStore.saveQwenAPIKey(trimmed)
+                self.qwenAPIKey = trimmed
+            }
+            self.lastKeychainError = nil
+            self.hasLoadedAPIKey = true
+            return true
+        } catch {
+            self.lastKeychainError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Deletes the stored Bailian Qwen API Key from Keychain.
+    public func clearQwenAPIKey() {
+        _ = saveQwenAPIKey("")
     }
 
     /// Saves (or deletes when empty) the DeepSeek API Key securely in Keychain.
@@ -313,6 +411,24 @@ public final class AppSettings: ObservableObject {
 
     public var hasAPIKey: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var hasQwenAPIKey: Bool {
+        !qwenAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var hasQwenRealtimeCredentials: Bool {
+        hasQwenAPIKey && makeQwenRealtimeConfiguration().isConfigured
+    }
+
+    public func makeQwenRealtimeConfiguration() -> QwenRealtimeConfiguration {
+        QwenRealtimeConfiguration(
+            workspaceID: qwenWorkspaceID,
+            region: qwenRegion,
+            customWebSocketURLString: qwenCustomWSSURL,
+            model: QwenRealtimeConfiguration.defaultModel,
+            voice: qwenVoice
+        )
     }
 
     public var resolvedBaseURL: URL {

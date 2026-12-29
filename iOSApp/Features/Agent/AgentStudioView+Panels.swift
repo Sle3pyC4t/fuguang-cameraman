@@ -338,25 +338,47 @@ extension AgentStudioView {
 
     private func activeActionButtons(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
         HStack(spacing: 10) {
-            Button {
-                viewModel.triggerBargeInVoice()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: viewModel.isListeningForBargeIn ? "waveform" : "mic.fill")
-                        .font(.subheadline.weight(.bold))
-                    Text(viewModel.isListeningForBargeIn ? "正在听…" : "插话 / 喊停")
-                        .font(.subheadline.weight(.bold))
+            if viewModel.isUsingQwenRealtime {
+                Button {
+                    viewModel.toggleMicMute()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.subheadline.weight(.bold))
+                        Text(viewModel.isMicMuted ? "已静音 · 点开麦" : "全双工开麦中")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .foregroundStyle(viewModel.isMicMuted ? .white : .black)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: height)
+                    .background(
+                        viewModel.isMicMuted ? Color.red.opacity(0.82) : emerald,
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: height)
-                .background(
-                    viewModel.isListeningForBargeIn ? emerald : Color("AccentColor"),
-                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    viewModel.triggerBargeInVoice()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.isListeningForBargeIn ? "waveform" : "mic.fill")
+                            .font(.subheadline.weight(.bold))
+                        Text(viewModel.isListeningForBargeIn ? "正在听…" : "插话 / 喊停")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: height)
+                    .background(
+                        viewModel.isListeningForBargeIn ? emerald : Color("AccentColor"),
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             Button {
                 viewModel.noteUserInteraction()
@@ -386,9 +408,14 @@ extension AgentStudioView {
 
     private func phaseBadge(snapshot: AgentSessionSnapshot) -> some View {
         let isListen = viewModel.isListeningForBargeIn || snapshot.phase == .listening
-        let tint: Color = isListen ? emerald : (snapshot.phase == .waitingForUser ? cyan : Color("AccentColor"))
+        let isRealtimeActive = viewModel.isUsingQwenRealtime && viewModel.isRealtimeConnected && snapshot.isRunning
+        let tint: Color = isListen || (isRealtimeActive && !viewModel.isMicMuted)
+            ? emerald
+            : (snapshot.phase == .waitingForUser ? cyan : Color("AccentColor"))
         return HStack(spacing: 5) {
-            if snapshot.phase == .thinking || snapshot.phase == .scanning || snapshot.phase == .movingCamera || snapshot.phase == .capturing {
+            if isRealtimeActive && !viewModel.isMicMuted {
+                RealtimeMicLevelLeaf(realtimeAudio: viewModel.realtimeAudio, tint: tint)
+            } else if snapshot.phase == .thinking || snapshot.phase == .scanning || snapshot.phase == .movingCamera || snapshot.phase == .capturing {
                 ProgressView()
                     .scaleEffect(0.65)
                     .tint(tint)
@@ -397,9 +424,14 @@ extension AgentStudioView {
                     .fill(tint)
                     .frame(width: 7, height: 7)
             }
-            Text(isListen ? "在听你说" : snapshot.phase.displayLabel)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(tint)
+            Text(
+                isRealtimeActive
+                    ? (viewModel.isMicMuted ? "通义全双工 · 已静音" : "通义全双工 · 随时开口打断")
+                    : (isListen ? "在听你说" : snapshot.phase.displayLabel)
+            )
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(tint)
+            .lineLimit(1)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3.5)
@@ -499,9 +531,14 @@ extension AgentStudioView {
         HStack(spacing: 8) {
             Image(systemName: "key.fill")
                 .foregroundStyle(Color("AccentColor"))
-            Text("请先配置 AI 密钥以开启 AI 摄影师")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
+            Text(
+                viewModel.settings.agentBrainProvider == .qwenOmniRealtime
+                    ? "请先配置百炼 API Key 与业务空间 ID 以开启通义实时摄影师"
+                    : "请先配置 DeepSeek AI 密钥以开启 AI 摄影师"
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(2)
             Spacer(minLength: 4)
             Button("去设置") {
                 viewModel.showMissingKeyAlert = false
@@ -515,8 +552,8 @@ extension AgentStudioView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.black.opacity(0.86), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9))
+        .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9))
     }
 
     internal func blindRearAutoDimShield(snapshot: AgentSessionSnapshot) -> some View {
@@ -616,5 +653,24 @@ internal struct ShootPlanChecklistCard: View {
                 .strokeBorder(Color("AccentColor").opacity(0.55), lineWidth: 0.9)
         )
         .shadow(color: .black.opacity(0.65), radius: 12, y: 4)
+    }
+}
+
+// MARK: - Isolated <=15Hz Mic Level Leaf (Zero Parent AgentStudioView Redraws!)
+
+@MainActor
+private struct RealtimeMicLevelLeaf: View {
+    @ObservedObject var realtimeAudio: RealtimeAudioEngine
+    let tint: Color
+
+    var body: some View {
+        let clamped = CGFloat(min(max(realtimeAudio.micAudioLevel, 0.08), 1.0))
+        HStack(spacing: 2) {
+            Capsule().fill(tint).frame(width: 2.2, height: max(4, 10 * clamped * 0.7))
+            Capsule().fill(tint).frame(width: 2.2, height: max(5, 13 * clamped))
+            Capsule().fill(tint).frame(width: 2.2, height: max(4, 10 * clamped * 0.8))
+        }
+        .frame(height: 13)
+        .animation(.easeOut(duration: 0.08), value: realtimeAudio.micAudioLevel)
     }
 }

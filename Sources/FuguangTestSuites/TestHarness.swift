@@ -446,6 +446,9 @@ public enum FuguangTestRegistry {
         },
         TestSuiteDescriptor(id: "diagnostics_hardware_math", title: "V4.0.3 Diagnostics, DockKit Math & Voice Echo") { runner in
             await DiagnosticsAndHardwareMathTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "qwen_realtime", title: "V5.0 Qwen-Omni Realtime Protocol & Session") { runner in
+            await QwenRealtimeTestSuite.runAll(&runner)
         }
     ]
 

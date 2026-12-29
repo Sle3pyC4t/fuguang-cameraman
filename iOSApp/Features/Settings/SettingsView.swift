@@ -17,6 +17,7 @@ public struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var apiKeyDraft: String = ""
+    @State private var qwenAPIKeyDraft: String = ""
     @State private var revealAPIKey: Bool = false
     @State private var isTestingConnection: Bool = false
     @State private var connectionResult: ConnectionTestState = .idle
@@ -49,6 +50,13 @@ public struct SettingsView: View {
                 if let update = updateChecker.availableUpdate {
                     updateAvailableSection(update)
                 }
+                SettingsQwenSection(
+                    settings: settings,
+                    qwenAPIKeyDraft: $qwenAPIKeyDraft,
+                    onCredentialsSaved: {
+                        onSettingsChanged?()
+                    }
+                )
                 aiConnectionSection
                 shootingExperienceSection
                 appUpdateAndInfoSection
@@ -69,6 +77,7 @@ public struct SettingsView: View {
             }
             .onAppear {
                 apiKeyDraft = settings.apiKey
+                qwenAPIKeyDraft = settings.qwenAPIKey
                 FuguangSoundEngine.shared.setEnabled(enableSoundEffects)
             }
             .onChange(of: enableSoundEffects) { _, enabled in
@@ -83,6 +92,7 @@ public struct SettingsView: View {
                 if !settings.hasLoadedAPIKey {
                     await settings.loadAPIKeyAsync()
                     apiKeyDraft = settings.apiKey
+                    qwenAPIKeyDraft = settings.qwenAPIKey
                 }
             }
         }
@@ -416,6 +426,10 @@ public struct SettingsView: View {
         if trimmed != settings.apiKey {
             _ = settings.saveAPIKey(trimmed)
             syncActiveClientAsync()
+        }
+        let trimmedQwen = qwenAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedQwen != settings.qwenAPIKey {
+            _ = settings.saveQwenAPIKey(trimmedQwen)
         }
     }
 

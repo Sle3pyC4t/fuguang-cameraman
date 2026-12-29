@@ -64,8 +64,8 @@ public enum SpeechRecognizerError: Error, LocalizedError, Sendable {
 /// Production push-to-talk on-device speech recognizer built on `SFSpeechRecognizer` + `AVAudioEngine`.
 ///
 /// Key production guarantees (including P0-6 & P1-10 crash/race fixes):
-/// - Enables `requiresOnDeviceRecognition = true` automatically whenever the locale supports on-device
-///   Apple Neural Engine speech models.
+/// - Prefers Apple's cloud speech model when available for higher Mandarin accuracy, while keeping
+///   on-device fallback enabled cleanly when offline.
 /// - Calls `audioEngine.reset()` after activating `AVAudioSession`, removes any stale tap before
 ///   installing a new tap with `format: nil` (native bus hardware format), and listens for
 ///   `AVAudioEngineConfigurationChange` + `AVAudioSession.routeChangeNotification` so Bluetooth /
@@ -268,12 +268,9 @@ public final class SpeechCommandRecognizer: ObservableObject {
         if #available(iOS 16.0, *) {
             request.addsPunctuation = true
         }
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-            isUsingOnDeviceRecognition = true
-        } else {
-            isUsingOnDeviceRecognition = false
-        }
+        // Prefer server-backed Mandarin accuracy when available; Apple automatically falls back on-device when offline.
+        request.requiresOnDeviceRecognition = false
+        isUsingOnDeviceRecognition = false
 
         let inputNode = audioEngine.inputNode
         let hwInputFormat = inputNode.inputFormat(forBus: 0)
@@ -405,9 +402,7 @@ public final class SpeechCommandRecognizer: ObservableObject {
             if #available(iOS 16.0, *) {
                 nextRequest.addsPunctuation = true
             }
-            if recognizer.supportsOnDeviceRecognition {
-                nextRequest.requiresOnDeviceRecognition = true
-            }
+            nextRequest.requiresOnDeviceRecognition = false
             self.recognitionRequest = nextRequest
             self.setTapRecognitionRequest(nextRequest)
             self.attachRecognitionTask(recognizer: recognizer, request: nextRequest, sessionToken: sessionToken)
