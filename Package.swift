@@ -22,14 +22,19 @@ let package = Package(
             name: "FuguangCore",
             path: "Sources/FuguangCore"
         ),
+        .target(
+            name: "FuguangTestSuites",
+            dependencies: ["FuguangCore"],
+            path: "Sources/FuguangTestSuites"
+        ),
         .executableTarget(
             name: "FuguangTestRunner",
-            dependencies: ["FuguangCore"],
+            dependencies: ["FuguangTestSuites"],
             path: "Sources/FuguangTestRunner"
         ),
         .testTarget(
             name: "FuguangCoreTests",
-            dependencies: ["FuguangCore"],
+            dependencies: ["FuguangCore", "FuguangTestSuites"],
             path: "Tests/FuguangCoreTests"
         )
     ]

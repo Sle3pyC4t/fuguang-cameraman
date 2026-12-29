@@ -1,7 +1,8 @@
 import Foundation
+import FuguangTestSuites
 
 // Parse optional filter argument: `swift run FuguangTestRunner [filter]` or `--filter <pattern>`
-let args = Array(CommandLine.arguments.dropFirst())
+let args = Array(ProcessInfo.processInfo.arguments.dropFirst())
 let filter: String?
 if let idx = args.firstIndex(of: "--filter"), idx + 1 < args.count {
     filter = args[idx + 1]
@@ -11,11 +12,5 @@ if let idx = args.firstIndex(of: "--filter"), idx + 1 < args.count {
     filter = nil
 }
 
-var runner = TestRunner(filter: filter)
-await CoreTestSuite.runAll(&runner)
-await GradingTestSuite.runAll(&runner)
-await AITestSuite.runAll(&runner)
-await AgentTestSuite.runAll(&runner)
-
-let exitCode = runner.printSummary()
-exit(exitCode)
+let summary = await FuguangTestRegistry.runAll(filter: filter, verbose: true)
+exit(summary.exitCode)

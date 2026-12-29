@@ -3,7 +3,7 @@ import FuguangCore
 
 /// Native CLI verification suite for Fuguang (扶光) V4.0's `FuguangAgentRuntime`, `AgentPromptBuilder`,
 /// `AgentWireTypes`, and `DeepSeekClient.runAgentToolStep` (mirrors `AgentRuntimeTests.swift`).
-public enum AgentTestSuite {
+public enum AgentRuntimeTestSuite {
     private actor OneShotFlag {
         private var tripped = false
         func tryTrip() -> Bool {
@@ -183,8 +183,6 @@ public enum AgentTestSuite {
     }
 
     public static func runAll(_ runner: inout TestRunner) async {
-        print("\n--- V4.0 Agent Runtime & Swarm Brain Tests ---")
-
         await runner.runAsync("AgentRuntimeTests.endToEndAutonomousShootParallelOrderingAndDualSpeedThinking") {
             let bridge = MockBridge()
             let client = ScriptedClient { step, _, _, _ in

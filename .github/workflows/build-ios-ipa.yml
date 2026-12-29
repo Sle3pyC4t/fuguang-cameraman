@@ -43,6 +43,45 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Engineering Quality Gate
+        run: |
+          set -euo pipefail
+          echo "1. Checking <= 700 line limit across all production Swift files..."
+          OVER_LIMIT=$(find Sources/FuguangCore iOSApp -name '*.swift' -exec wc -l {} + | awk '$2 != "total" && $1 > 700 {print $0}')
+          if [ -n "$OVER_LIMIT" ]; then
+            echo "ERROR: Production Swift files exceeding 700 lines:"
+            echo "$OVER_LIMIT"
+            exit 1
+          fi
+
+          echo "2. Checking zero print() calls in production Swift..."
+          PRINT_HITS=$(grep -rnE '\bprint\s*\(' Sources/FuguangCore iOSApp || true)
+          if [ -n "$PRINT_HITS" ]; then
+            echo "ERROR: Disallowed print() found in production code:"
+            echo "$PRINT_HITS"
+            exit 1
+          fi
+
+          echo "3. Checking zero fatalError()/preconditionFailure() in production Swift..."
+          FATAL_HITS=$(grep -rnE '\b(fatalError|preconditionFailure)\s*\(' Sources/FuguangCore iOSApp || true)
+          if [ -n "$FATAL_HITS" ]; then
+            echo "ERROR: Disallowed fatalError()/preconditionFailure() found in production code:"
+            echo "$FATAL_HITS"
+            exit 1
+          fi
+
+          echo "4. Checking zero stale Lumina brand references..."
+          STALE_BRAND=$(git grep -in "lumina" -- Package.swift Sources Tests iOSApp project.yml README.md DESIGN.md | grep -ivE '(luminan|illuminat|PhotoExporter\.swift:[0-9]+:.*"com\.lumina\.aicamera\.color-recipe")' || true)
+          if [ -n "$STALE_BRAND" ]; then
+            echo "ERROR: Stale Lumina brand references found:"
+            echo "$STALE_BRAND"
+            exit 1
+          fi
+
+          echo "5. Checking FuguangCore strict concurrency build with warnings-as-errors..."
+          swift build --target FuguangCore -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
+          echo "Engineering Quality Gate: ALL CHECKS PASSED!"
+
       - name: Run FuguangCore CLI Test Runner
         run: swift run FuguangTestRunner
 

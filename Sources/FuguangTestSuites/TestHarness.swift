@@ -248,18 +248,73 @@ public func assertThrowsAsync<T>(
     throw TestAssertionFailure("Expected async expression to throw an error\(suffix)", file: file, line: line)
 }
 
+// MARK: - Structured Results & Suite Registry
+
+public struct TestFailure: Equatable, Sendable {
+    public let name: String
+    public let reason: String
+
+    public init(name: String, reason: String) {
+        self.name = name
+        self.reason = reason
+    }
+}
+
+public struct TestRunSummary: Equatable, Sendable {
+    public let passed: Int
+    public let failed: Int
+    public let skipped: Int
+    public let elapsedSeconds: Double
+    public let failures: [TestFailure]
+
+    public var totalExecuted: Int { passed + failed }
+    public var exitCode: Int32 { failed == 0 ? 0 : 1 }
+
+    public init(
+        passed: Int,
+        failed: Int,
+        skipped: Int,
+        elapsedSeconds: Double,
+        failures: [TestFailure]
+    ) {
+        self.passed = passed
+        self.failed = failed
+        self.skipped = skipped
+        self.elapsedSeconds = elapsedSeconds
+        self.failures = failures
+    }
+}
+
+public struct TestSuiteDescriptor: Sendable {
+    public let id: String
+    public let title: String
+    public let run: @Sendable (inout TestRunner) async -> Void
+
+    public init(
+        id: String,
+        title: String,
+        run: @escaping @Sendable (inout TestRunner) async -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.run = run
+    }
+}
+
 // MARK: - TestRunner
 
-public struct TestRunner {
+public struct TestRunner: Sendable {
     public private(set) var passed: Int = 0
     public private(set) var failed: Int = 0
     public private(set) var skipped: Int = 0
-    public private(set) var failures: [(name: String, reason: String)] = []
+    public private(set) var failures: [TestFailure] = []
     public let filter: String?
+    public let verbose: Bool
     private let startTime: Date = Date()
 
-    public init(filter: String? = nil) {
+    public init(filter: String? = nil, verbose: Bool = true) {
         self.filter = filter?.isEmpty == true ? nil : filter
+        self.verbose = verbose
     }
 
     public mutating func run(_ name: String, _ body: () throws -> Void) {
@@ -271,13 +326,17 @@ public struct TestRunner {
         do {
             try body()
             passed += 1
-            let ms = Date().timeIntervalSince(t0) * 1000.0
-            print(String(format: "  [PASS] %@ (%.2f ms)", name, ms))
+            if verbose {
+                let ms = Date().timeIntervalSince(t0) * 1000.0
+                print(String(format: "  [PASS] %@ (%.2f ms)", name, ms))
+            }
         } catch {
             failed += 1
             let reason = "\(error)"
-            failures.append((name: name, reason: reason))
-            print("  [FAIL] \(name)\n         \(reason)")
+            failures.append(TestFailure(name: name, reason: reason))
+            if verbose {
+                print("  [FAIL] \(name)\n         \(reason)")
+            }
         }
     }
 
@@ -290,39 +349,126 @@ public struct TestRunner {
         do {
             try await body()
             passed += 1
-            let ms = Date().timeIntervalSince(t0) * 1000.0
-            print(String(format: "  [PASS] %@ (%.2f ms)", name, ms))
+            if verbose {
+                let ms = Date().timeIntervalSince(t0) * 1000.0
+                print(String(format: "  [PASS] %@ (%.2f ms)", name, ms))
+            }
         } catch {
             failed += 1
             let reason = "\(error)"
-            failures.append((name: name, reason: reason))
-            print("  [FAIL] \(name)\n         \(reason)")
+            failures.append(TestFailure(name: name, reason: reason))
+            if verbose {
+                print("  [FAIL] \(name)\n         \(reason)")
+            }
         }
     }
 
-    /// Convenience alias accepting both sync and async throwing test bodies.
     public mutating func test(_ name: String, _ body: () async throws -> Void) async {
         await runAsync(name, body)
     }
 
+    public func makeSummary() -> TestRunSummary {
+        TestRunSummary(
+            passed: passed,
+            failed: failed,
+            skipped: skipped,
+            elapsedSeconds: Date().timeIntervalSince(startTime),
+            failures: failures
+        )
+    }
+
     public func printSummary() -> Int32 {
-        let elapsed = Date().timeIntervalSince(startTime)
-        let total = passed + failed
+        let summary = makeSummary()
         print("")
         print("========================================")
-        print(String(format: "FuguangTestRunner: %d/%d passed, %d failed, %d skipped (%.3fs)", passed, total, failed, skipped, elapsed))
-        if !failures.isEmpty {
+        print(
+            String(
+                format: "FuguangTestRunner: %d/%d passed, %d failed, %d skipped (%.3fs)",
+                summary.passed,
+                summary.totalExecuted,
+                summary.failed,
+                summary.skipped,
+                summary.elapsedSeconds
+            )
+        )
+        if !summary.failures.isEmpty {
             print("Failures:")
-            for item in failures {
+            for item in summary.failures {
                 print("  - \(item.name): \(item.reason)")
             }
         }
         print("========================================")
-        return failed == 0 ? 0 : 1
+        return summary.exitCode
     }
 
     private func shouldRun(_ name: String) -> Bool {
         guard let filter else { return true }
         return name.localizedCaseInsensitiveContains(filter)
     }
+}
+
+// MARK: - Single-Source Suite Registry
+
+public enum FuguangTestRegistry {
+    public static let allSuites: [TestSuiteDescriptor] = [
+        TestSuiteDescriptor(id: "core_codec", title: "Core Models & Codecs") { runner in
+            CoreCodecTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "exposure", title: "ExposureSolver & OpticalIntent") { runner in
+            ExposureTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "motion", title: "MotionMath & GuidanceStateMachine") { runner in
+            MotionTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "agent_models", title: "V4.0 AgentModels") { runner in
+            AgentModelsTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "grading", title: "GradingEngine, FilmEffects & Masks") { runner in
+            await GradingTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "film_dna", title: "3D LUTs, Annotation & Film DNA") { runner in
+            FilmDNATestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "director_ai", title: "DeepSeek Director & Spatial Guards") { runner in
+            await DirectorAITestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "creative_ai", title: "DeepSeek Darkroom, Burst, ContactSheet & DNA") { runner in
+            await CreativeAITestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "agent_runtime", title: "V4.0 AgentRuntime & Swarm Loop") { runner in
+            await AgentRuntimeTestSuite.runAll(&runner)
+        }
+    ]
+
+    public static func runSuite(
+        id: String,
+        filter: String? = nil,
+        verbose: Bool = false
+    ) async -> TestRunSummary {
+        var runner = TestRunner(filter: filter, verbose: verbose)
+        if let suite = allSuites.first(where: { $0.id == id }) {
+            if verbose { print("\n[\(suite.title)]") }
+            await suite.run(&runner)
+        }
+        return runner.makeSummary()
+    }
+
+    public static func runAll(
+        filter: String? = nil,
+        verbose: Bool = true
+    ) async -> TestRunSummary {
+        var runner = TestRunner(filter: filter, verbose: verbose)
+        for suite in allSuites {
+            if verbose { print("\n[\(suite.title)]") }
+            await suite.run(&runner)
+        }
+        if verbose {
+            _ = runner.printSummary()
+        }
+        return runner.makeSummary()
+    }
+}
+
+public func runSuites(filter: String? = nil, verbose: Bool = true) async -> TestRunSummary {
+    await FuguangTestRegistry.runAll(filter: filter, verbose: verbose)
 }

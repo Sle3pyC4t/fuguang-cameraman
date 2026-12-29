@@ -35,7 +35,8 @@
 		AA1000260000000000000001 /* FuguangVoiceDirector.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000260000000000000001 /* FuguangVoiceDirector.swift */; };
 		AA1000280000000000000001 /* AgentStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000280000000000000001 /* AgentStudioView.swift */; };
 		AA1000290000000000000001 /* AgentShootSummarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000290000000000000001 /* AgentShootSummarySheet.swift */; };
-		AA1000170000000000000001 /* SwiftDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000170000000000000001 /* SwiftDataModels.swift */; };
+		AA1000170000000000000001 /* SwiftDataEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000170000000000000001 /* SwiftDataEntities.swift */; };
+		AA1000510000000000000001 /* FuguangPersistenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000510000000000000001 /* FuguangPersistenceStore.swift */; };
 		AA1000300000000000000001 /* CameraEngine+Autopilot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000300000000000000001 /* CameraEngine+Autopilot.swift */; };
 		AA1000310000000000000001 /* CameraEngine+Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000310000000000000001 /* CameraEngine+Capture.swift */; };
 		AA1000320000000000000001 /* CameraEngine+LivePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000320000000000000001 /* CameraEngine+LivePipeline.swift */; };
@@ -94,7 +95,8 @@
 		BB1000260000000000000001 /* FuguangVoiceDirector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuguangVoiceDirector.swift; sourceTree = "<group>"; };
 		BB1000280000000000000001 /* AgentStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStudioView.swift; sourceTree = "<group>"; };
 		BB1000290000000000000001 /* AgentShootSummarySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentShootSummarySheet.swift; sourceTree = "<group>"; };
-		BB1000170000000000000001 /* SwiftDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataModels.swift; sourceTree = "<group>"; };
+		BB1000170000000000000001 /* SwiftDataEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataEntities.swift; sourceTree = "<group>"; };
+		BB1000510000000000000001 /* FuguangPersistenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuguangPersistenceStore.swift; sourceTree = "<group>"; };
 		BB1000300000000000000001 /* CameraEngine+Autopilot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Autopilot.swift"; sourceTree = "<group>"; };
 		BB1000310000000000000001 /* CameraEngine+Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+Capture.swift"; sourceTree = "<group>"; };
 		BB1000320000000000000001 /* CameraEngine+LivePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraEngine+LivePipeline.swift"; sourceTree = "<group>"; };
@@ -297,7 +299,8 @@
 		DD1000120000000000000001 /* Storage */ = {
 			isa = PBXGroup;
 			children = (
-				BB1000170000000000000001 /* SwiftDataModels.swift */,
+				BB1000510000000000000001 /* FuguangPersistenceStore.swift */,
+				BB1000170000000000000001 /* SwiftDataEntities.swift */,
 			);
 			path = Storage;
 			sourceTree = "<group>";
@@ -445,7 +448,8 @@
 				AA1000480000000000000001 /* ViewfinderScreen+CaptureAndPresets.swift in Sources */,
 				AA1000490000000000000001 /* ViewfinderScreen+DirectorFlow.swift in Sources */,
 				AA1000500000000000000001 /* ViewfinderScreen+TopAndModeChrome.swift in Sources */,
-				AA1000170000000000000001 /* SwiftDataModels.swift in Sources */,
+				AA1000170000000000000001 /* SwiftDataEntities.swift in Sources */,
+				AA1000510000000000000001 /* FuguangPersistenceStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

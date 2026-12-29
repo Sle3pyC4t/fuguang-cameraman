@@ -1,0 +1,62 @@
+import XCTest
+import FuguangCore
+import FuguangTestSuites
+
+/// Thin XCTest bridge executing the single-source-of-truth `FuguangTestSuites` target on Xcode / CI.
+/// Zero duplicated assertions — every test lives once in `Sources/FuguangTestSuites/`.
+final class FuguangCoreTests: XCTestCase {
+    func testCoreCodecSuite() async {
+        await assertSuitePassed(id: "core_codec")
+    }
+
+    func testExposureSuite() async {
+        await assertSuitePassed(id: "exposure")
+    }
+
+    func testMotionSuite() async {
+        await assertSuitePassed(id: "motion")
+    }
+
+    func testAgentModelsSuite() async {
+        await assertSuitePassed(id: "agent_models")
+    }
+
+    func testGradingSuite() async {
+        await assertSuitePassed(id: "grading")
+    }
+
+    func testFilmDNASuite() async {
+        await assertSuitePassed(id: "film_dna")
+    }
+
+    func testDirectorAISuite() async {
+        await assertSuitePassed(id: "director_ai")
+    }
+
+    func testCreativeAISuite() async {
+        await assertSuitePassed(id: "creative_ai")
+    }
+
+    func testAgentRuntimeSuite() async {
+        await assertSuitePassed(id: "agent_runtime")
+    }
+
+    // MARK: - Bridge Helper
+
+    private func assertSuitePassed(
+        id: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let summary = await FuguangTestRegistry.runSuite(id: id, verbose: false)
+        XCTAssertTrue(
+            summary.totalExecuted > 0,
+            "Suite '\(id)' executed 0 tests — check FuguangTestRegistry registration.",
+            file: file,
+            line: line
+        )
+        for failure in summary.failures {
+            XCTFail("\(failure.name): \(failure.reason)", file: file, line: line)
+        }
+    }
+}
