@@ -259,7 +259,7 @@ public enum QwenRealtimeTestSuite {
             await seededTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_seed"}}"#)
             await seededTransport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_seed"}}"#)
             let seededBridge = RealtimeMockHardwareBridge()
-            let seededController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { seededTransport })
+            let seededController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { seededTransport }, visionCritic: NoOpVisionCritic())
             try await seededController.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999", initialGoal: nil)
             let seededSent = await seededTransport.sentEvents()
             let sUpdateIdx = seededSent.firstIndex { $0.contains("session.update") }
@@ -284,7 +284,7 @@ public enum QwenRealtimeTestSuite {
             let badUpdateTransport = MockQwenTransport()
             await badUpdateTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_bad"}}"#)
             await badUpdateTransport.enqueueServerEvent(#"{"type":"error","error":{"code":"invalid_request","message":"bad audio schema"}}"#)
-            let badController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { badUpdateTransport })
+            let badController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { badUpdateTransport }, visionCritic: NoOpVisionCritic())
             do {
                 try await badController.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999")
                 try fail("Expected startSession to fail on session.update error")
@@ -303,7 +303,7 @@ public enum QwenRealtimeTestSuite {
             await transport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_b"}}"#)
             await transport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_b"}}"#)
             let bridge = RealtimeMockHardwareBridge(initialObserveJPEG: Data())
-            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport })
+            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport }, visionCritic: NoOpVisionCritic())
             try await controller.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999")
 
             let headers = await transport.headers()
@@ -358,7 +358,8 @@ public enum QwenRealtimeTestSuite {
                 callbacks: QwenRealtimeCallbacks(
                     onAudioDelta: { await sink.append($0); return true },
                     onBargeInFlushAudio: { await sink.flush() }
-                )
+                ),
+                visionCritic: NoOpVisionCritic()
             )
             let config = QwenRealtimeConfiguration(workspaceID: "llm-test02", region: .beijing)
             try await controller.startSession(configuration: config, apiKey: "sk-unit_test_secret_88888")
@@ -392,7 +393,8 @@ public enum QwenRealtimeTestSuite {
             let bridge = RealtimeMockHardwareBridge()
             let controller = QwenRealtimeSessionController(
                 bridge: bridge,
-                transportFactory: { transport }
+                transportFactory: { transport },
+                visionCritic: NoOpVisionCritic()
             )
             let config = QwenRealtimeConfiguration(workspaceID: "llm-test03", region: .beijing)
             try await controller.startSession(configuration: config, apiKey: "sk-unit_test_secret_77777")

@@ -2,80 +2,160 @@ import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
-/// V4.0 Autonomous Wrap & Curation Gallery (`AI 摄影师成片精选`):
+/// V5.2 High-Craft Wrap & Curation Gallery (`成片精选`):
 ///
-/// Shown automatically when `AgentSessionSnapshot.phase == .finished` or on tapping `成片 (N)`:
-/// - Presents the Agent's confident wrap-up summary and curated `topShots` in museum-matted cards
-///   with sharp verdict badges (`✅ 通过：...`) and 1-tap `进暗房 · 一拍三境`.
-/// - Includes an expandable `已淘汰重拍` drawer showing WHY the Agent rejected imperfect takes.
-/// - Offers `不满意，继续补拍` (resumes the continuous conversation with 100% session memory intact)
-///   and `完成收工`.
+/// - Crisp `>= 960px` hero photo pager (`.page(indexDisplayMode: .never)` — ZERO UIPageControl dot overlap!)
+///   with tap-to-zoom fullscreen viewer & `@GestureState` **按住看原图** (`originalUnfilteredData`).
+/// - Custom page indicator + honest Vision Critic verdict + instant 1-tap **Quick Film Look Strip**
+///   (`原片` / `柯达暖调` / `富士经典` / `理光街拍` / `高级黑白`) + **`洗三版大片` / `精修` / `ShareLink`**
+///   cleanly positioned BELOW the photo pager so the hero photo gets `>= 320pt` unobstructed height.
+/// - Honest winner-only **`保存精选到相册`** tracking exact `savedIDs` per shot (partial-failure safe,
+///   post-save look edits cleanly re-save in-place without duplicating Photos entries!).
 @MainActor
 public struct AgentShootSummarySheet: View {
     public let snapshot: AgentSessionSnapshot
-    public let onOpenInDarkroom: (CapturedAgentShot) -> Void
+    public let onRenderQuickLook: (CapturedAgentShot, ColorRecipe) async -> Data?
+    public let onSaveSelectedShots: ([CapturedAgentShot]) async -> (savedIDs: Set<String>, permissionDenied: Bool)
+    public let onOpenInDarkroom: (CapturedAgentShot, ColorRecipe?, Bool) -> Void
     public let onContinueRetake: (String?) -> Void
     public let onFinishAndClose: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var showRejectedShots: Bool = false
-    @State private var selectedWinnerID: String?
+    @State internal var showRejectedShots: Bool = false
+    @State internal var selectedWinnerID: String?
+    @State internal var keptShotIDs: Set<String>
+    @State internal var customLookPresetIDs: [String: String] = [:]
+    @State internal var customLookRecipes: [String: ColorRecipe] = [:]
+    @State internal var quickLookImages: [String: UIImage] = [:]
+    @State internal var renderingShotIDs: Set<String> = []
+    @State internal var savedShotIDs: Set<String>
+    @State internal var isSavingToPhotos: Bool = false
+    @State internal var saveToastMessage: String?
+    @State internal var saveWarningMessage: String?
+    @State internal var showPhotosPermissionAlert: Bool = false
+    @State internal var fullscreenZoomImage: IdentifiableZoomImage?
+    @GestureState internal var isComparingOriginal: Bool = false
+
+    internal let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
 
     public init(
         snapshot: AgentSessionSnapshot,
-        onOpenInDarkroom: @escaping (CapturedAgentShot) -> Void,
+        onRenderQuickLook: @escaping (CapturedAgentShot, ColorRecipe) async -> Data?,
+        onSaveSelectedShots: @escaping ([CapturedAgentShot]) async -> (savedIDs: Set<String>, permissionDenied: Bool),
+        onOpenInDarkroom: @escaping (CapturedAgentShot, ColorRecipe?, Bool) -> Void,
         onContinueRetake: @escaping (String?) -> Void,
         onFinishAndClose: @escaping () -> Void
     ) {
         self.snapshot = snapshot
+        self.onRenderQuickLook = onRenderQuickLook
+        self.onSaveSelectedShots = onSaveSelectedShots
         self.onOpenInDarkroom = onOpenInDarkroom
         self.onContinueRetake = onContinueRetake
         self.onFinishAndClose = onFinishAndClose
-        _selectedWinnerID = State(initialValue: snapshot.topShots.first?.shotID ?? snapshot.capturedShots.first?.shotID)
+
+        let winners = Self.computeWinningShots(from: snapshot)
+        _selectedWinnerID = State(initialValue: winners.first?.shotID ?? snapshot.capturedShots.first?.shotID)
+        _keptShotIDs = State(initialValue: Set(winners.map(\.shotID)))
+        _savedShotIDs = State(initialValue: Set(snapshot.capturedShots.compactMap { shot in
+            (shot.phAssetLocalID?.isEmpty == false) ? shot.shotID : nil
+        }))
     }
 
-    private var winningShots: [CapturedAgentShot] {
+    internal static func computeWinningShots(from snapshot: AgentSessionSnapshot) -> [CapturedAgentShot] {
         let curated = snapshot.topShots
         if !curated.isEmpty { return curated }
         let nonRejected = snapshot.capturedShots.filter { $0.verdictPassed != false }
         return nonRejected.isEmpty ? snapshot.capturedShots : nonRejected
     }
 
-    private var rejectedShots: [CapturedAgentShot] {
+    internal var winningShots: [CapturedAgentShot] {
+        Self.computeWinningShots(from: snapshot)
+    }
+
+    internal var selectedWinnerShot: CapturedAgentShot? {
+        if let id = selectedWinnerID, let matched = winningShots.first(where: { $0.shotID == id }) {
+            return matched
+        }
+        return winningShots.first
+    }
+
+    internal var rejectedShots: [CapturedAgentShot] {
         snapshot.rejectedShots
     }
 
-    private let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
+    internal var selectedUnsavedShots: [CapturedAgentShot] {
+        snapshot.capturedShots
+            .filter { keptShotIDs.contains($0.shotID) && !savedShotIDs.contains($0.shotID) }
+            .map { shot in
+                var copy = shot
+                if let custom = customLookRecipes[shot.shotID] {
+                    copy.recipe = custom
+                }
+                return copy
+            }
+    }
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                Color(white: 0.05).ignoresSafeArea()
+            GeometryReader { geo in
+                let heroPhotoHeight = min(max(geo.size.height * 0.44, 310), 420)
 
-                VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            wrapSummaryCard
+                ZStack {
+                    Color(white: 0.05).ignoresSafeArea()
 
-                            if winningShots.isEmpty {
-                                emptyCapturesView
-                            } else {
-                                winnersSection
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                wrapSummaryHeader
+
+                                if let toast = saveToastMessage, !toast.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption.weight(.bold))
+                                        Text(toast)
+                                            .font(.caption.weight(.bold))
+                                    }
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(emerald, in: Capsule())
+                                    .transition(.move(edge: .top).combined(with: .opacity))
+                                }
+
+                                if let warning = saveWarningMessage, !warning.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.caption.weight(.bold))
+                                        Text(warning)
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(Color.orange, in: Capsule())
+                                    .transition(.move(edge: .top).combined(with: .opacity))
+                                }
+
+                                if winningShots.isEmpty {
+                                    emptyCapturesView
+                                } else {
+                                    winnersHeroStage(photoHeight: heroPhotoHeight)
+                                }
+
+                                if !rejectedShots.isEmpty {
+                                    rejectedShotsSection
+                                }
                             }
-
-                            if !rejectedShots.isEmpty {
-                                rejectedShotsSection
-                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 18)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 10)
-                        .padding(.bottom, 20)
-                    }
 
-                    bottomActionDock
+                        bottomActionDock
+                    }
                 }
             }
-            .navigationTitle("AI 摄影师成片精选")
+            .navigationTitle("成片精选")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -85,187 +165,315 @@ public struct AgentShootSummarySheet: View {
                     .foregroundStyle(.white.opacity(0.9))
                 }
             }
+            .alert("需要相册保存权限", isPresented: $showPhotosPermissionAlert) {
+                Button("去系统设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("请在系统「设置 → 扶光 → 照片」中允许添加照片，再点保存精选。")
+            }
+            .fullScreenCover(item: $fullscreenZoomImage) { item in
+                SummaryFullscreenZoomSheet(image: item.image, title: item.title)
+            }
         }
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Wrap Summary Card
+    // MARK: - Honest Wrap Header (Zero Contradictory Claims, Zero Empty 0/3 Plan Noise)
 
-    private var wrapSummaryCard: some View {
+    private var wrapSummaryHeader: some View {
         let hasShots = !winningShots.isEmpty
-        let allSavedToPhotos = hasShots && winningShots.allSatisfy { $0.phAssetLocalID != nil }
-        let badgeIcon = hasShots ? (allSavedToPhotos ? "checkmark.circle.fill" : "exclamationmark.triangle.fill") : "photo.on.rectangle"
-        let badgeColor = hasShots ? (allSavedToPhotos ? emerald : Color("AccentColor")) : Color.white.opacity(0.68)
-        let badgeText = hasShots
-            ? (allSavedToPhotos ? "✓ 精选已自动存入系统相册" : "未开启相册权限，请前往设置授权保存")
-            : "暂未拍到成片"
-        return VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: badgeIcon)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(badgeColor)
-                    Text(badgeText)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(badgeColor)
-                    Spacer()
-                    Text("精选 \(winningShots.count) 张 · 共拍 \(snapshot.capturedCount) 张")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
+        let savedCount = savedShotIDs.count
+        let keptCount = keptShotIDs.count
+        let badgeIcon = !hasShots
+            ? "photo.on.rectangle"
+            : (savedCount > 0 && selectedUnsavedShots.isEmpty ? "checkmark.circle.fill" : "sparkles")
+        let badgeColor = !hasShots
+            ? Color.white.opacity(0.68)
+            : (savedCount > 0 && selectedUnsavedShots.isEmpty ? emerald : Color("AccentColor"))
+        let badgeText: String = {
+            guard hasShots else { return "暂未拍到成片" }
+            if savedCount > 0 && selectedUnsavedShots.isEmpty {
+                return "✓ 已存 \(savedCount) 张精选，未污染相册"
+            }
+            return "挑出 \(winningShots.count) 张精选 · 仅保存你选中的 \(keptCount) 张"
+        }()
 
-            let summaryText: String = {
-                if let wrap = snapshot.wrapSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !wrap.isEmpty {
-                    return wrap
-                }
-                if let goal = snapshot.shootPlan?.missionGoal, !goal.isEmpty {
-                    return "围绕「\(goal)」已完成拍摄，下面是我为你挑出状态和光线最在线的成片。"
-                }
-                return "这组已经挑出表现最稳的成片，点任意一张即可一键洗三版大片。"
-            }()
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: badgeIcon)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(badgeColor)
+                Text(badgeText)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(badgeColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
+                Text("共拍 \(snapshot.capturedCount) 张")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.68))
+            }
 
-            Text(summaryText)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.92))
-                .fixedSize(horizontal: false, vertical: true)
+            if let wrap = snapshot.wrapSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !wrap.isEmpty {
+                Text(wrap)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            if let plan = snapshot.shootPlan, plan.totalCount > 0 {
+            if let plan = snapshot.shootPlan, plan.totalCount > 0, plan.passedCount > 0 {
                 HStack(spacing: 6) {
                     Image(systemName: "checklist")
                         .font(.caption2)
                         .foregroundStyle(emerald)
-                    Text("拍摄计划：\(plan.passedCount)/\(plan.totalCount) 通过")
+                    Text("拍摄计划：\(plan.passedCount)/\(plan.totalCount) 达标")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.78))
-                    if !plan.targetStyle.isEmpty {
-                        Text("· \(plan.targetStyle)")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.62))
-                            .lineLimit(1)
-                    }
                 }
             }
         }
-        .padding(14)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(12)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color("AccentColor").opacity(0.45), lineWidth: 0.9)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
         )
     }
 
-    // MARK: - Curated Winning Shots Carousel
+    // MARK: - Unobstructed Hero Photo Pager + External Controls (Zero UIPageControl Overlap!)
 
-    private var winnersSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("精选成片")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                Spacer()
-                Text("左右滑动浏览")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-
+    private func winnersHeroStage(photoHeight: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            // Pure unobstructed >=310pt photo pager (NO UIPageControl overlay!)
             TabView(selection: Binding(
                 get: { selectedWinnerID ?? winningShots.first?.shotID ?? "" },
                 set: { selectedWinnerID = $0 }
             )) {
                 ForEach(Array(winningShots.enumerated()), id: \.element.shotID) { idx, shot in
-                    winnerCard(shot: shot, index: idx, total: winningShots.count)
+                    winnerHeroPhotoCard(shot: shot, index: idx, total: winningShots.count)
                         .tag(shot.shotID)
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, 1)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: winningShots.count > 1 ? .automatic : .never))
-            .frame(height: 430)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: photoHeight)
+
+            // Clean custom page selector pills when > 1 winner
+            if winningShots.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(Array(winningShots.enumerated()), id: \.element.shotID) { idx, shot in
+                        let isCurrent = (selectedWinnerID ?? winningShots.first?.shotID) == shot.shotID
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                selectedWinnerID = shot.shotID
+                            }
+                        } label: {
+                            Text("0\(idx + 1)")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(isCurrent ? .black : .white.opacity(0.76))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 30)
+                                .background(
+                                    isCurrent ? Color("AccentColor") : Color.white.opacity(0.10),
+                                    in: Capsule()
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Active shot's honest critic verdict, 1-tap quick film look strip & consumer actions BELOW pager!
+            if let activeShot = selectedWinnerShot {
+                VStack(spacing: 10) {
+                    honestCriticVerdictView(for: activeShot)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+
+                    quickFilmLookStrip(for: activeShot)
+                        .padding(.bottom, 6)
+                }
+                .background(Color(red: 0.11, green: 0.11, blue: 0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7)
+                )
+
+                perShotActionBar(for: activeShot)
+            }
         }
     }
 
-    private func winnerCard(shot: CapturedAgentShot, index: Int, total: Int) -> some View {
-        let planTitle = shot.planShotID.flatMap { snapshot.shootPlan?.shot(withID: $0)?.title }
-        let styleTag = shot.recipe.styleName.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func winnerHeroPhotoCard(shot: CapturedAgentShot, index: Int, total: Int) -> some View {
+        let isKept = keptShotIDs.contains(shot.shotID)
+        let isSaved = savedShotIDs.contains(shot.shotID)
+        let isRenderingLook = renderingShotIDs.contains(shot.shotID)
+        let gradedImage = displayUIImage(for: shot)
+        let originalImage = shot.originalUnfilteredData.flatMap { UIImage(data: $0) }
+        let shownImage = (isComparingOriginal && originalImage != nil) ? originalImage : gradedImage
 
-        return VStack(spacing: 10) {
-            // Archival matted print frame
-            VStack(spacing: 8) {
-                HStack {
-                    Text("SELECT · 0\(index + 1)/0\(total)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color("AccentColor"))
-                    if let planTitle, !planTitle.isEmpty {
-                        Text("· \(planTitle)")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .lineLimit(1)
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text("精选 \(index + 1)/\(total)")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color("AccentColor"))
+
+                if let score = shot.criticScore, score > 0 {
+                    let outOfTen = score > 10 ? max(1, min(10, Int((Double(score) / 10.0).rounded()))) : score
+                    Text("\(outOfTen)/10")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(outOfTen >= 7 ? emerald : Color("AccentColor"), in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    FuguangHapticsEngine.shared.playFilmRollDetent()
+                    if isKept {
+                        keptShotIDs.remove(shot.shotID)
+                    } else {
+                        keptShotIDs.insert(shot.shotID)
                     }
-                    Spacer()
-                    if !styleTag.isEmpty && styleTag != "Original" && styleTag != "原图" {
-                        Text(styleTag)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.12), in: Capsule())
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isSaved ? "checkmark.circle.fill" : (isKept ? "checkmark.circle.fill" : "circle"))
+                            .font(.system(size: 13, weight: .bold))
+                        Text(isSaved ? "已存相册" : (isKept ? "已选保存" : "不保存"))
+                            .font(.caption2.weight(.bold))
+                    }
+                    .foregroundStyle(isSaved ? emerald : (isKept ? Color("AccentColor") : .white.opacity(0.62)))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaved)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 2)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black)
+
+                if let img = shownImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(4)
+                        .onTapGesture {
+                            fullscreenZoomImage = IdentifiableZoomImage(
+                                image: img,
+                                title: "精选 \(index + 1)/\(total)"
+                            )
+                        }
+                } else {
+                    VStack(spacing: 6) {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.4))
+                        Text("暂未生成预览")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.black)
+                if isRenderingLook {
+                    ProgressView()
+                        .tint(Color("AccentColor"))
+                        .padding(10)
+                        .background(.black.opacity(0.70), in: Circle())
+                }
 
-                    if let data = shot.thumbnailData, let uiImage = UIImage(data: data) {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .padding(6)
-                    } else {
-                        VStack(spacing: 6) {
-                            Image(systemName: "photo")
-                                .font(.title2)
-                                .foregroundStyle(.white.opacity(0.4))
-                            Text("已存入系统相册")
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.55))
+                VStack {
+                    HStack {
+                        if isComparingOriginal {
+                            Text("原图")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color("AccentColor"), in: Capsule())
+                        }
+                        Spacer()
+                        if shownImage != nil {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(7)
+                                .background(Color.black.opacity(0.68), in: Circle())
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    Spacer()
+                    if originalImage != nil {
+                        HStack {
+                            Spacer()
+                            HStack(spacing: 4) {
+                                Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("按住看原图")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(isComparingOriginal ? .black : .white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                isComparingOriginal ? Color("AccentColor") : Color.black.opacity(0.78),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .updating($isComparingOriginal) { _, state, _ in
+                                        state = true
+                                    }
+                            )
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 10)
-
-                // Agent verdict badge
-                HStack(spacing: 6) {
-                    Image(systemName: shot.verdictPassed == true ? "checkmark.seal.fill" : "sparkles")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(shot.verdictPassed == true ? emerald : Color("AccentColor"))
-                    Text(verdictBadgeText(for: shot))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
+                .padding(8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(red: 0.11, green: 0.11, blue: 0.115), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-            )
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+        )
+    }
 
-            // 1-Tap Darkroom Master Contact Sheet CTA
+    private func perShotActionBar(for shot: CapturedAgentShot) -> some View {
+        let activeRecipe = customLookRecipes[shot.shotID] ?? shot.recipe
+        let gradedImage = displayUIImage(for: shot)
+
+        return HStack(spacing: 8) {
             Button {
-                onOpenInDarkroom(shot)
+                onOpenInDarkroom(shot, activeRecipe, true)
             } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     Image(systemName: "sparkles.rectangle.stack.fill")
                         .font(.subheadline.weight(.bold))
-                    Text("✨ 一键洗三版大片")
-                        .font(.subheadline.weight(.bold))
+                    Text("洗三版大片")
+                        .font(.subheadline.weight(.heavy))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
@@ -274,117 +482,50 @@ public struct AgentShootSummarySheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-        }
-    }
 
-    // MARK: - Expandable Rejected Retakes Section
-
-    private var rejectedShotsSection: some View {
-        DisclosureGroup(isExpanded: $showRejectedShots) {
-            VStack(spacing: 10) {
-                ForEach(rejectedShots) { shot in
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Color.black
-                            if let data = shot.thumbnailData, let img = UIImage(data: data) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                Image(systemName: "photo")
-                                    .foregroundStyle(.white.opacity(0.35))
-                            }
-                        }
-                        .frame(width: 56, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.8)
-                        )
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 4) {
-                                Text("备选")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.orange)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.orange.opacity(0.18), in: Capsule())
-                                if let title = shot.planShotID.flatMap({ snapshot.shootPlan?.shot(withID: $0)?.title }), !title.isEmpty {
-                                    Text(title)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.white.opacity(0.75))
-                                        .lineLimit(1)
-                                }
-                            }
-                            Text(shot.verdictReason ?? "状态还可以更好，已帮你重拍了更稳的。")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.84))
-                                .lineLimit(2)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        Button {
-                            onOpenInDarkroom(shot)
-                        } label: {
-                            Text("去修这张")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                                .frame(minHeight: 36)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-            }
-            .padding(.top, 8)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "photo.stack")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.orange)
-                Text("其他备选（\(rejectedShots.count) 张）")
+            Button {
+                onOpenInDarkroom(shot, activeRecipe, false)
+            } label: {
+                Text("精修")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.86))
-                Spacer()
-                Text("喜欢也能挑回")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 46)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+                    )
+                    .contentShape(Rectangle())
             }
-            .padding(.vertical, 4)
+            .buttonStyle(.plain)
+
+            if let shareImg = gradedImage {
+                ShareLink(
+                    item: Image(uiImage: shareImg),
+                    preview: SharePreview("扶光 AI 摄影师成片", image: Image(uiImage: shareImg))
+                ) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 46)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("分享这张照片")
+            }
         }
-        .tint(.white.opacity(0.75))
-        .padding(14)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private var emptyCapturesView: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "camera.aperture")
-                .font(.largeTitle)
-                .foregroundStyle(Color("AccentColor").opacity(0.8))
-            Text("还没有拍到成片")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.white)
-            Text("点下方「继续补拍」，让 AI 摄影师重新带你拍一组。")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.68))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 44)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    // MARK: - Bottom Action Dock
+    // MARK: - Bottom Action Dock (Honest Winner-Only Photos Save + Retake)
 
     private var bottomActionDock: some View {
-        HStack(spacing: 10) {
+        let unsaved = selectedUnsavedShots
+        return HStack(spacing: 10) {
             Button {
                 onContinueRetake(nil)
             } label: {
@@ -394,7 +535,6 @@ public struct AgentShootSummarySheet: View {
                     Text("继续补拍")
                         .font(.subheadline.weight(.bold))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -407,35 +547,89 @@ public struct AgentShootSummarySheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isSavingToPhotos)
 
-            Button {
-                onFinishAndClose()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.bold))
-                    Text("全部存相册 · 结束")
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+            if !unsaved.isEmpty {
+                Button {
+                    Task { await saveChosenWinnersToPhotos(unsaved) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isSavingToPhotos {
+                            ProgressView()
+                                .scaleEffect(0.85)
+                                .tint(.black)
+                        } else {
+                            Image(systemName: "square.and.arrow.down.fill")
+                                .font(.subheadline.weight(.bold))
+                        }
+                        Text("保存精选到相册 (\(unsaved.count)张)")
+                            .font(.subheadline.weight(.heavy))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 48)
+                    .background(emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 48)
-                .background(emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .disabled(isSavingToPhotos)
+            } else {
+                Button {
+                    onFinishAndClose()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.bold))
+                        Text("完成收工")
+                            .font(.subheadline.weight(.heavy))
+                    }
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 48)
+                    .background(emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(Color(white: 0.08))
     }
 
-    private func verdictBadgeText(for shot: CapturedAgentShot) -> String {
-        if let reason = shot.verdictReason, !reason.isEmpty {
-            return shot.verdictPassed == true ? "通过：\(reason)" : reason
+    internal func saveChosenWinnersToPhotos(_ shots: [CapturedAgentShot]) async {
+        guard !shots.isEmpty else { return }
+        isSavingToPhotos = true
+        saveWarningMessage = nil
+        defer { isSavingToPhotos = false }
+
+        let result = await onSaveSelectedShots(shots)
+        if result.permissionDenied {
+            showPhotosPermissionAlert = true
+            return
         }
-        return shot.verdictPassed == true ? "通过：神态自然，光线干净利落" : "已保存至系统相册"
+
+        // Insert ONLY the actually persisted shotIDs (never falsely mark failed shots as saved!)
+        savedShotIDs.formUnion(result.savedIDs)
+
+        let savedNow = result.savedIDs.count
+        let failedCount = max(0, shots.count - savedNow)
+        if savedNow > 0 {
+            FuguangHapticsEngine.shared.playShutterMechanicalRelease()
+        }
+        withAnimation(.snappy(duration: 0.2)) {
+            if failedCount == 0 && savedNow > 0 {
+                saveToastMessage = "✓ 已存 \(savedNow) 张精选，未污染相册"
+                saveWarningMessage = nil
+            } else if savedNow > 0 {
+                saveToastMessage = "✓ 已存 \(savedNow) 张精选"
+                saveWarningMessage = "另有 \(failedCount) 张保存失败，可点下方重试"
+            } else {
+                saveToastMessage = nil
+                saveWarningMessage = "保存失败，请检查相册空间后重试"
+            }
+        }
     }
 }

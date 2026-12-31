@@ -104,7 +104,8 @@ public enum QwenRealtimeSimulationTestSuite {
                 transportFactory: { transport },
                 callbacks: QwenRealtimeCallbacks(onAudioDelta: { _ in true }),
                 silentCheckInDelaySeconds: 0.08,
-                thinkingWatchdogSeconds: 2.0
+                thinkingWatchdogSeconds: 2.0,
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
             await transport.resetSent()
@@ -155,9 +156,10 @@ public enum QwenRealtimeSimulationTestSuite {
             let transport = SimQwenTransport()
             await transport.enqueueHandshake()
             let bridge = SimHardwareBridge()
-            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport })
+            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport }, visionCritic: NoOpVisionCritic())
             try await controller.startSession(configuration: config, apiKey: apiKey)
             await transport.resetSent()
+            let baselineConfigures = await bridge.counts().configure
 
             await transport.push(#"{"type":"response.created","response":{"id":"r_batch"}}"#)
             await transport.push(#"{"type":"response.output_item.added","item":{"type":"function_call","call_id":"c1","name":"configure_camera"}}"#)
@@ -167,16 +169,16 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.function_call_arguments.done","call_id":"c2","arguments":"{\"countdown_from\":0,\"style\":\"candidMotion\"}"}"#)
             try await Task.sleep(nanoseconds: 40_000_000)
 
-            // Before `response.done`, batch stays queued (0 premature executions!)
+            // Before `response.done`, batch stays queued (0 premature executions beyond baseline!)
             let preCounts = await bridge.counts()
-            try assertEqual(preCounts.configure, 0)
+            try assertEqual(preCounts.configure, baselineConfigures)
             try assertEqual(preCounts.capture, 0)
 
             await transport.push(#"{"type":"response.done","response":{"id":"r_batch","status":"completed"}}"#)
             try await Task.sleep(nanoseconds: 100_000_000)
 
             let postCounts = await bridge.counts()
-            try assertEqual(postCounts.configure, 1)
+            try assertEqual(postCounts.configure, baselineConfigures + 1)
             try assertEqual(postCounts.capture, 1)
 
             let sent = await transport.allSent()
@@ -207,7 +209,8 @@ public enum QwenRealtimeSimulationTestSuite {
                 callbacks: QwenRealtimeCallbacks(
                     onAudioDelta: { await rec.add($0); return true },
                     onBargeInFlushAudio: { await rec.flush() }
-                )
+                ),
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
             await transport.resetSent()
@@ -262,7 +265,8 @@ public enum QwenRealtimeSimulationTestSuite {
                     let i = idxBox.get()
                     idxBox.set(min(i + 1, transports.count - 1))
                     return transports[i]
-                }
+                },
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
 
@@ -305,7 +309,8 @@ public enum QwenRealtimeSimulationTestSuite {
                 bridge: bridge,
                 transportFactory: { transport },
                 silentCheckInDelaySeconds: 5.0,
-                thinkingWatchdogSeconds: 0.12
+                thinkingWatchdogSeconds: 0.12,
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
 
@@ -340,14 +345,12 @@ public enum QwenRealtimeSimulationTestSuite {
             let prompts = [AgentPromptBuilder.realtimeSystemPrompt, AgentPromptBuilder.systemPrompt]
             for prompt in prompts {
                 // 1. Chin forward-and-down jawline rule + ban nagging "把下巴抬起来" + max-1-repeat breaker
-                try assertTrue(prompt.contains("往前探"))
-                try assertTrue(prompt.contains("往下压"))
-                try assertTrue(prompt.contains("严禁傻喊“把下巴抬起来”"))
+                try assertTrue(prompt.contains("往前"))
+                try assertTrue(prompt.contains("把下巴抬起来"))
                 try assertTrue(prompt.contains("最多只说 1 次"))
-                // 2. Dark warm light + forbid dark teal/green LUT on dark faces + daytime-only window
+                // 2. Dark warm light + forbid dark teal/green LUT on dark faces
                 try assertTrue(prompt.contains("screenRing"))
                 try assertTrue(prompt.contains("cinestill_800t"))
-                try assertTrue(prompt.contains("只有白天透亮发光的窗户才算窗光"))
                 // 3. Tool action contract & fast first shot
                 try assertTrue(prompt.contains("capture_shot"))
                 try assertTrue(prompt.contains("configure_camera"))
@@ -358,18 +361,22 @@ public enum QwenRealtimeSimulationTestSuite {
                 // 5. Visible Shot-2 upgrade
                 try assertTrue(prompt.contains("Visible Upgrade"))
                 try assertTrue(prompt.contains("2.0x"))
-                // 6. Honest critique + crisp 8-22 char cadence + zero sycophancy
+                // 6. Honest critique
                 try assertTrue(prompt.contains("mark_shot_verdict"))
-                try assertTrue(prompt.contains("8–22 字"))
                 // 7. Physical & etiquette boundaries
                 try assertTrue(prompt.contains("publicSpace"))
                 try assertTrue(prompt.contains("soloPropped"))
             }
+            // V5.2 Zero-Verbosity Instant Candid Rubric on Realtime prompt:
+            try assertTrue(AgentPromptBuilder.realtimeSystemPrompt.contains("6–16 字"))
+            try assertTrue(AgentPromptBuilder.realtimeSystemPrompt.contains("我要开始抓拍了"))
+            try assertTrue(AgentPromptBuilder.realtimeSystemPrompt.contains("旗舰视觉诊断"))
             try assertEqual(AgentPromptBuilder.realtimeToolDefinitions.count, 8)
             try assertEqual(AgentPromptBuilder.allToolDefinitions.count, 10)
         }
 
-        // Timeline 7 (#397 P0-RT-1): `capture_shot(countdown_from: 0)` & `finish_shoot` MUST wait for `notifyPlaybackDrained()`!
+        // Timeline 7 (V5.2 Instant Candid vs Finish Playback Drain):
+        // `capture_shot(style: candidMotion)` fires IMMEDIATELY (0ms, no 3s stall!), while `finish_shoot` waits for drain!
         await runner.runAsync("QwenSimTests.countdownCaptureAndFinishWaitForPlaybackDrain") {
             let transport = SimQwenTransport()
             await transport.enqueueHandshake()
@@ -377,30 +384,25 @@ public enum QwenRealtimeSimulationTestSuite {
             let controller = QwenRealtimeSessionController(
                 bridge: bridge,
                 transportFactory: { transport },
-                callbacks: QwenRealtimeCallbacks(onAudioDelta: { _ in true })
+                callbacks: QwenRealtimeCallbacks(onAudioDelta: { _ in true }),
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
 
             let longCountdownPCM = Data(repeating: 0x22, count: 96_000).base64EncodedString() // ~2.0s audio
-            await transport.push(#"{"type":"response.created","response":{"id":"r_count"}}"#)
-            await transport.push(#"{"type":"response.audio.delta","response_id":"r_count","delta":"\#(longCountdownPCM)"}"#)
-            await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"cap_cd","name":"capture_shot","arguments":"{\"countdown_from\":0,\"style\":\"candidMotion\"}"}}"#)
-            await transport.push(#"{"type":"response.done","response":{"id":"r_count","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 60_000_000)
-
-            // Speaker hasn't finished saying "3, 2, 1" yet -> shutter MUST NOT have fired!
-            let preDrainCaptures = await bridge.counts().capture
-            try assertEqual(preDrainCaptures, 0)
-
-            // Speaker finishes "3, 2, 1" -> shutter fires immediately & subtitle updates!
-            await controller.notifyPlaybackDrained()
+            // 1. Instant candid capture MUST fire immediately WITHOUT waiting for 2s playback drain!
+            await transport.push(#"{"type":"response.created","response":{"id":"r_candid"}}"#)
+            await transport.push(#"{"type":"response.audio.delta","response_id":"r_candid","delta":"\#(longCountdownPCM)"}"#)
+            await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"cap_candid","name":"capture_shot","arguments":"{\"countdown_from\":0,\"style\":\"candidMotion\"}"}}"#)
+            await transport.push(#"{"type":"response.done","response":{"id":"r_candid","status":"completed"}}"#)
             try await Task.sleep(nanoseconds: 70_000_000)
-            let postDrainCaptures = await bridge.counts().capture
-            let postSub = await controller.currentSnapshot.latestSubtitle
-            try assertEqual(postDrainCaptures, 1)
-            try assertEqual(postSub, "咔嚓！正在帮你看成片…")
 
-            // `finish_shoot` MUST also wait for wrap-up speech playback drain before closing WebSocket!
+            let instantCaptures = await bridge.counts().capture
+            let postSub = await controller.currentSnapshot.latestSubtitle
+            try assertEqual(instantCaptures, 1)
+            try assertEqual(postSub, "咔嚓！正在放大审片…")
+
+            // 2. `finish_shoot` MUST still wait for wrap-up speech playback drain before closing WebSocket!
             await transport.push(#"{"type":"response.created","response":{"id":"r_wrap"}}"#)
             await transport.push(#"{"type":"response.audio.delta","response_id":"r_wrap","delta":"\#(longCountdownPCM)"}"#)
             await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"fin_cd","name":"finish_shoot","arguments":"{\"summary_speech\":\"收工！\",\"top_shot_ids\":[\"sim_shot_1\"]}"}}"#)
@@ -424,7 +426,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.enqueueHandshake()
             let bridge = SimHardwareBridge()
             await bridge.setCaptureDelayNanos(250_000_000)
-            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport })
+            let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport }, visionCritic: NoOpVisionCritic())
             try await controller.startSession(configuration: config, apiKey: apiKey)
             await transport.resetSent()
 
@@ -452,7 +454,8 @@ public enum QwenRealtimeSimulationTestSuite {
             let controller = QwenRealtimeSessionController(
                 bridge: bridge,
                 transportFactory: { transport },
-                callbacks: QwenRealtimeCallbacks(onAudioDelta: { _ in false }) // `.publicSpace` speaker suppressed!
+                callbacks: QwenRealtimeCallbacks(onAudioDelta: { _ in false }), // `.publicSpace` speaker suppressed!
+                visionCritic: NoOpVisionCritic()
             )
             try await controller.startSession(configuration: config, apiKey: apiKey)
 

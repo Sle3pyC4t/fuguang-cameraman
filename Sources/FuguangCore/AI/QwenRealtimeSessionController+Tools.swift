@@ -84,6 +84,11 @@ extension QwenRealtimeSessionController {
             trackingEnabled: trackingEnabled,
             framingMode: framingMode
         )
+        hasConfiguredLookInSession = true
+        if let summary = Self.formatLookSummary(zoom: clampedZoom, evBias: clampedEV, lutID: validLUT) {
+            snapshot.activeLookLabel = summary
+            snapshot.activeToolToast = "✨ 已调好：\(summary)"
+        }
         await refreshContextIntoSnapshot()
         await publishSnapshot()
 
@@ -188,10 +193,18 @@ extension QwenRealtimeSessionController {
         let effectiveMode: StudioLightMode = (requestedMode == .rearTorch && !ctx.isRearCamera) ? .screenRing : requestedMode
         let intensity = effectiveMode == .off ? 0.0 : min(max(args["intensity"]?.doubleValue ?? 0.85, 0.1), 1.0)
 
+        let previousLightMode = snapshot.studioLightMode
         let note = try await bridge.controlStudioLight(mode: effectiveMode, warmth: warmth, intensity: intensity)
         snapshot.studioLightMode = effectiveMode
         snapshot.studioLightWarmth = warmth
         snapshot.studioLightIntensity = intensity
+        if effectiveMode == .off {
+            if previousLightMode != .off {
+                snapshot.activeToolToast = "已关闭柔光补光"
+            }
+        } else {
+            snapshot.activeToolToast = effectiveMode == .screenRing ? "💡 已开启柔和暖补光" : "💡 已开启微光眼神灯"
+        }
         await publishSnapshot()
 
         return RealtimeToolOutcome(json: compactJSON([
@@ -231,14 +244,20 @@ extension QwenRealtimeSessionController {
     private func runRealtimeCaptureShot(args: AgentJSONValue) async throws -> RealtimeToolOutcome {
         let reqID = args["plan_shot_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedPlanID = (reqID?.isEmpty == false ? reqID : nil) ?? snapshot.shootPlan?.activeShot?.id
+        let bypassMaxAttempts = args["bypass_max_attempts"]?.boolValue ?? false
 
-        if let pid = resolvedPlanID, let planned = snapshot.shootPlan?.shot(withID: pid), planned.hasReachedMaxAttempts {
+        if !bypassMaxAttempts,
+           let pid = resolvedPlanID,
+           let planned = snapshot.shootPlan?.shot(withID: pid),
+           planned.hasReachedMaxAttempts {
             return RealtimeToolOutcome(json: compactJSON([
                 "ok": false,
                 "max_attempts_reached": true,
                 "reason": .string("镜头 \(pid) 已尝试满 \(PlannedShot.maxAttempts) 次，请择优通过或切下一镜头/收工。")
             ]))
         }
+
+        let startGen = generationID
 
         let countdown = min(max(args["countdown_from"]?.intValue ?? 0, 0), 5)
         let style = decodeTolerantEnum(AgentCaptureStyle.self, from: args["style"], default: .candidMotion)
@@ -268,30 +287,87 @@ extension QwenRealtimeSessionController {
         isCapturingShutter = false
         snapshot.activeCountdown = nil
 
-        let shot = outcome.shot
+        var shot = outcome.shot
         lastCapturedShotID = shot.shotID
         snapshot.capturedShots.append(shot)
+        let shotIndex = snapshot.capturedShots.count
         if let plan = snapshot.shootPlan {
             snapshot.shootPlan = plan.recordingCapture(shotID: shot.shotID, planShotID: shot.planShotID ?? resolvedPlanID)
         }
         if !isPaused {
-            snapshot.latestSubtitle = "咔嚓！正在帮你看成片…"
+            snapshot.latestSubtitle = "咔嚓！正在放大审片…"
             snapshot.phase = .thinking
         }
         await publishSnapshot()
         await bridge.playImmediatePostShutterComfort()
 
+        // Dual-Brain: run flagship Vision Critic on the real captured photo so Realtime speaks honest critique.
+        var criticVerdict: ShotCriticVerdict?
+        var appliedUpgradeDesc: String?
+        if !outcome.inspectionJPEG.isEmpty,
+           let activeConfiguration,
+           let activeAPIKey {
+            let ctx = await bridge.currentShootingContext()
+            let (_, capabilities) = await bridge.currentTelemetryAndCapabilities()
+            if let verdict = await visionCritic.critiqueCapturedShot(
+                jpegData: outcome.inspectionJPEG,
+                shotIndex: shotIndex,
+                previousIssues: lastCriticIssues,
+                isFrontCamera: !ctx.isRearCamera,
+                capabilities: capabilities,
+                configuration: activeConfiguration,
+                apiKey: activeAPIKey
+            ) {
+                criticVerdict = verdict
+                lastCriticIssues = verdict.flaws
+                shot = shot.withCriticEvaluation(
+                    passed: verdict.passed,
+                    reason: verdict.honestSummary,
+                    score: verdict.score * 10,
+                    issues: verdict.flaws
+                )
+                if let idx = snapshot.capturedShots.firstIndex(where: { $0.shotID == shot.shotID }) {
+                    snapshot.capturedShots[idx] = shot
+                }
+                if let plan = snapshot.shootPlan {
+                    snapshot.shootPlan = plan.applyingVerdict(
+                        planShotID: shot.planShotID ?? resolvedPlanID,
+                        shotID: shot.shotID,
+                        passed: verdict.passed,
+                        critique: verdict.honestSummary
+                    )
+                }
+                guard startGen == generationID, !isPaused, !Task.isCancelled else {
+                    await publishSnapshot()
+                    return RealtimeToolOutcome(json: compactJSON(["ok": true, "shot_id": .string(shot.shotID)]))
+                }
+                if let upgrade = verdict.nextCameraUpgrade, !upgrade.isEmpty {
+                    appliedUpgradeDesc = await applyAutoCameraFix(upgrade, isFrontCamera: !ctx.isRearCamera)
+                }
+                await publishSnapshot()
+            }
+        }
+
         let attemptsNow = (shot.planShotID ?? resolvedPlanID).flatMap { snapshot.shootPlan?.shot(withID: $0)?.attempts } ?? 1
+        var outputDict: [String: AgentJSONValue] = [
+            "ok": true,
+            "shot_id": .string(shot.shotID),
+            "plan_shot_id": (shot.planShotID ?? resolvedPlanID).map { .string($0) } ?? .null,
+            "attempt_number": .number(Double(attemptsNow)),
+            "max_attempts": .number(Double(PlannedShot.maxAttempts)),
+            "saved_to_photos": .bool(shot.phAssetLocalID != nil),
+            "inspection_image_appended": .bool(!outcome.inspectionJPEG.isEmpty)
+        ]
+        if let criticVerdict {
+            outputDict["critic_passed"] = .bool(criticVerdict.passed)
+            outputDict["critic_score_10"] = .number(Double(criticVerdict.score))
+            outputDict["critic_honest_summary"] = .string(criticVerdict.honestSummary)
+            outputDict["critic_flaws"] = .array(criticVerdict.flaws.map { .string($0) })
+            if let nextCue = criticVerdict.nextCue { outputDict["critic_next_cue"] = .string(nextCue) }
+            if let appliedUpgradeDesc { outputDict["auto_applied_upgrade"] = .string(appliedUpgradeDesc) }
+        }
         return RealtimeToolOutcome(
-            json: compactJSON([
-                "ok": true,
-                "shot_id": .string(shot.shotID),
-                "plan_shot_id": (shot.planShotID ?? resolvedPlanID).map { .string($0) } ?? .null,
-                "attempt_number": .number(Double(attemptsNow)),
-                "max_attempts": .number(Double(PlannedShot.maxAttempts)),
-                "saved_to_photos": .bool(shot.phAssetLocalID != nil),
-                "inspection_image_appended": .bool(!outcome.inspectionJPEG.isEmpty)
-            ]),
+            json: compactJSON(outputDict),
             followupJPEGs: outcome.inspectionJPEG.isEmpty ? [] : [outcome.inspectionJPEG]
         )
     }

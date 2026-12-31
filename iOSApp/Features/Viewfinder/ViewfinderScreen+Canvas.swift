@@ -102,7 +102,7 @@ extension ViewfinderScreen {
                     .opacity(shutterFlashOpacity)
                     .allowsHitTesting(false)
 
-                // V4.0 In-Place AI Photographer Studio Overlay OR V3.0 Free-Shoot HUDs (ZERO session teardown!)
+                // V5.2 In-Place AI Photographer Studio Overlay OR V3.0 Free-Shoot HUDs (ZERO session teardown, ZERO 262pt jump!)
                 if viewModel.appCameraMode == .aiPhotographer {
                     AgentStudioView(
                         viewModel: agentViewModel,
@@ -110,16 +110,22 @@ extension ViewfinderScreen {
                         onOpenSettings: {
                             presentModalSheet(.settings)
                         },
-                        onOpenDarkroomShot: { shot in
+                        onOpenDarkroomShot: { shot, customRecipe, autoLaunchContactSheet in
                             Task {
-                                if let darkroomInput = await agentViewModel.makeDarkroomInput(for: shot) {
+                                if let darkroomInput = await agentViewModel.makeDarkroomInput(
+                                    for: shot,
+                                    customRecipe: customRecipe,
+                                    autoLaunchContactSheet: autoLaunchContactSheet
+                                ) {
                                     presentFullScreenCover(.darkroom(darkroomInput))
+                                } else {
+                                    flashToast("照片载入失败，请稍后重试")
                                 }
                             }
                         }
                     )
                 } else {
-                    // V2.4/V3.0 Gravity-Rotated HUD Overlay (Prominent AI Thinking Pill + Breathing Glow + Subject Badge + Disambiguation Strip!)
+                    // V2.4/V3.0 Gravity-Rotated HUD Overlay (inset cleanly inside floating topBar & bottomControlDeck)
                     if !cameraEngine.isCameraControlsFullscreen {
                         DirectorHUDOverlay(
                             motionTracker: motionTracker,
@@ -191,6 +197,8 @@ extension ViewfinderScreen {
                                 }
                             }
                         )
+                        .padding(.top, 52)
+                        .padding(.bottom, 212)
                     }
 
                     // V2.4/V3.0 Interactive Candidate Pins, Confirmation Brackets, Leica Hidden Frame & Freehand Lasso Canvas
@@ -224,6 +232,8 @@ extension ViewfinderScreen {
                                 }
                             }
                         )
+                        .padding(.top, 52)
+                        .padding(.bottom, 212)
                     }
 
                     // Isolated 0Hz DockKit Auto-Connect Banner (appears only when Flow 2 Pro docks in Free Shoot!)
@@ -241,6 +251,7 @@ extension ViewfinderScreen {
                                 }
                             }
                         )
+                        .padding(.top, 52)
                     }
                 }
 
@@ -251,7 +262,7 @@ extension ViewfinderScreen {
 
                 ZStack {
                     // Actionable No-API-Key banner with 44×44 dismiss button + auto-dismiss
-                    if viewModel.showMissingKeyBanner && !settings.hasAPIKey {
+                    if viewModel.showMissingKeyBanner && !settings.hasConfiguredAIKey {
                         VStack {
                             HStack(spacing: 8) {
                                 Image(systemName: "sparkles")

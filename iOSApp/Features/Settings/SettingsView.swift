@@ -2,10 +2,12 @@ import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
-/// Clean 2-tier Settings screen ("Look Pro, Operate Like a Fool"):
-/// - Main page: (1) AI 连接 (API Key + 1-tap 保存并测试), (2) 拍摄体验, (3) 高级与开发者设置 >
-/// - Advanced subpage: Custom Base URL, Model, Thinking depth, Auto cadence, ProRAW/RAW, Hardware Inspector.
-/// Persists any edited API Key on both Done tap AND `.onDisappear` swipe dismissal (fixes P2-4).
+/// V5.2 Consumer-Grade Settings (`VETO-7`):
+/// - Top level shows ONLY clean consumer essentials:
+///   (1) 扶光 AI 摄影师 (single key + friendly voice + 1-tap test),
+///   (2) 拍摄习惯 (haptics, mechanical sound, grid, selfie mirror, auto guidance),
+///   (3) Collapsed `高级与开发者选项` DisclosureGroup tucking DeepSeek fallback, Custom WSS,
+///       SideStore source, ProRAW, Hardware Inspector, and redacted Diagnostics cleanly out of sight!
 @MainActor
 public struct SettingsView: View {
     @ObservedObject public var settings: AppSettings
@@ -19,12 +21,13 @@ public struct SettingsView: View {
     @State private var apiKeyDraft: String = ""
     @State private var qwenAPIKeyDraft: String = ""
     @State private var revealAPIKey: Bool = false
-    @State private var isTestingConnection: Bool = false
-    @State private var connectionResult: ConnectionTestState = .idle
+    @State private var isTestingDeepSeek: Bool = false
+    @State private var deepSeekTestState: DeepSeekTestState = .idle
+    @State private var showAdvancedDeveloperOptions: Bool = false
     @State private var diagnosticsFeedback: String?
     @AppStorage("fuguang.enableSoundEffects") private var enableSoundEffects: Bool = true
 
-    private enum ConnectionTestState: Equatable {
+    private enum DeepSeekTestState: Equatable {
         case idle
         case success(latencyMs: Int)
         case failure(String)
@@ -50,25 +53,26 @@ public struct SettingsView: View {
                 if let update = updateChecker.availableUpdate {
                     updateAvailableSection(update)
                 }
+
                 SettingsQwenSection(
                     settings: settings,
                     qwenAPIKeyDraft: $qwenAPIKeyDraft,
                     onCredentialsSaved: {
+                        syncActiveClientAsync()
                         onSettingsChanged?()
                     }
                 )
-                aiConnectionSection
+
                 shootingExperienceSection
-                appUpdateAndInfoSection
-                advancedLinkSection
-                diagnosticsSection
+
+                advancedAndDeveloperSection
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") {
-                        persistAPIKeyIfModified()
+                        persistKeysIfModified()
                         onSettingsChanged?()
                         dismiss()
                     }
@@ -83,9 +87,17 @@ public struct SettingsView: View {
             .onChange(of: enableSoundEffects) { _, enabled in
                 FuguangSoundEngine.shared.setEnabled(enabled)
             }
+            .onChange(of: settings.qwenWorkspaceID) { _, _ in
+                syncActiveClientAsync()
+            }
+            .onChange(of: settings.qwenRegion) { _, _ in
+                syncActiveClientAsync()
+            }
+            .onChange(of: settings.qwenCustomWSSURL) { _, _ in
+                syncActiveClientAsync()
+            }
             .onDisappear {
-                // Ensure swipe-to-dismiss never discards a typed API key (P2-4)
-                persistAPIKeyIfModified()
+                persistKeysIfModified()
                 onSettingsChanged?()
             }
             .task {
@@ -93,13 +105,14 @@ public struct SettingsView: View {
                     await settings.loadAPIKeyAsync()
                     apiKeyDraft = settings.apiKey
                     qwenAPIKeyDraft = settings.qwenAPIKey
+                    syncActiveClientAsync()
                 }
             }
         }
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Section 0: SideStore One-Tap Update Banner (Shown when a newer release exists)
+    // MARK: - Section 0: Available Update Banner (Shown only when an update exists)
 
     private func updateAvailableSection(_ update: AvailableAppUpdate) -> some View {
         Section {
@@ -146,151 +159,39 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Section 1: AI Connection
-
-    private var hasUnsavedAPIKeyDraft: Bool {
-        apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines) != settings.apiKey
-    }
-
-    private var aiConnectionSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("AI 密钥")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if hasUnsavedAPIKeyDraft {
-                        Label("未保存", systemImage: "pencil.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.orange)
-                    } else if case .success(let latencyMs) = connectionResult {
-                        Label("已连接 (\(latencyMs)ms)", systemImage: "checkmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.green)
-                    } else if settings.hasAPIKey {
-                        Label("已安全保存", systemImage: "lock.shield.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.green)
-                    } else {
-                        Label("未填写（离线拍照与滤镜可用）", systemImage: "info.circle")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    Group {
-                        if revealAPIKey {
-                            TextField("输入 DeepSeek API Key (sk-...)", text: $apiKeyDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } else {
-                            SecureField("输入 DeepSeek API Key (sk-...)", text: $apiKeyDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-                    }
-                    .font(.system(.callout, design: .monospaced))
-
-                    Button {
-                        revealAPIKey.toggle()
-                    } label: {
-                        Image(systemName: revealAPIKey ? "eye.slash" : "eye")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(revealAPIKey ? "隐藏密钥" : "显示密钥")
-                }
-            }
-
-            Button {
-                Task { await saveAndTestConnection() }
-            } label: {
-                HStack {
-                    if isTestingConnection {
-                        ProgressView()
-                            .padding(.trailing, 4)
-                        Text("正在保存并测试连接…")
-                    } else {
-                        Label("保存并测试", systemImage: "checkmark.shield")
-                            .fontWeight(.semibold)
-                    }
-                    Spacer()
-                    if case .success = connectionResult {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else if case .failure = connectionResult {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                    }
-                }
-            }
-            .disabled(isTestingConnection)
-
-            if case .failure(let message) = connectionResult {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            if let err = settings.lastKeychainError {
-                Text("密钥保存失败：\(err)")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            if settings.hasAPIKey {
-                Button("清除密钥", role: .destructive) {
-                    apiKeyDraft = ""
-                    settings.clearAPIKey()
-                    connectionResult = .idle
-                    syncActiveClientAsync()
-                }
-                .font(.caption)
-            }
-        } header: {
-            Text("AI 连接")
-        } footer: {
-            Text("密钥仅加密保存在你的 iPhone 本地钥匙串中。不填密钥也能随时使用全部滤镜与专业自动拍照。")
-        }
-    }
-
-    // MARK: - Section 2: Shooting Experience
+    // MARK: - Section 2: Consumer Shooting Habits
 
     private var shootingExperienceSection: some View {
         Section {
+            Toggle("震动反馈", isOn: $settings.enableHaptics)
+
+            Toggle(isOn: $enableSoundEffects) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("机械快门微声")
+                    Text("轻柔的镜头拨盘与快门声，遵循系统静音键")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Toggle("九宫格构图参考线", isOn: $settings.showGridOverlay)
+
+            Toggle(isOn: $settings.mirrorFrontCameraPhotos) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("镜像前置自拍")
+                    Text("关闭时自动纠正文字左右翻转（推荐）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Toggle(isOn: Binding(
                 get: { settings.isAutoGuidanceEnabled },
                 set: { settings.isAutoGuidanceEnabled = $0 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("自动拍照引导")
-                    Text("开启后自动分析画面；关闭时仍可随时点「帮我拍」单次引导")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Toggle("到位震动提醒", isOn: $settings.enableHaptics)
-
-            Toggle(isOn: $enableSoundEffects) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("机械微声")
-                    Text("轻柔的镜头拨盘与光圈机械声，遵循系统静音键，不打断音乐")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Toggle("画面参考网格线", isOn: $settings.showGridOverlay)
-
-            Toggle(isOn: $settings.mirrorFrontCameraPhotos) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("镜像前置照片")
-                    Text("开启后自拍成片与预览镜像一致")
+                    Text("自由拍自动构图引导")
+                    Text("在自由拍模式下举稳手机自动提示构图方向")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -299,113 +200,192 @@ public struct SettingsView: View {
             Toggle(isOn: $settings.isProMode) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("专业摄影师模式")
-                    Text("开启后可手动切换光圈、RAW 格式与展开全部调色参数")
+                    Text("开启后可手动切换光圈、RAW 格式与展开全部调色滑杆")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
         } header: {
-            Text("拍摄体验")
-        } footer: {
-            Text("默认由 AI 自动托管曝光、色温与光圈，你只需跟着屏幕箭头移动，绿灯一震直接按快门。")
+            Text("拍摄习惯")
         }
     }
 
-    // MARK: - Section 3: App Version & SideStore One-Tap Update
+    // MARK: - Section 3: Collapsed Advanced & Developer Options (`VETO-7`)
 
-    private var appUpdateAndInfoSection: some View {
+    private var advancedAndDeveloperSection: some View {
         Section {
-            HStack {
-                Text("当前版本")
-                Spacer()
-                Text(updateChecker.currentVersionDisplay)
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            DisclosureGroup(isExpanded: $showAdvancedDeveloperOptions) {
+                // 1. Brain Provider, Region & Custom WSS / Voice
+                Picker("AI 摄影师引擎", selection: $settings.agentBrainProvider) {
+                    Text("通义实时引擎（默认）").tag(AgentBrainProvider.qwenOmniRealtime)
+                    Text("DeepSeek 备选大脑").tag(AgentBrainProvider.deepseekFlash)
+                }
 
-            Button {
-                Task { await updateChecker.checkForUpdates(silent: false) }
-            } label: {
-                HStack {
-                    if updateChecker.isChecking {
-                        ProgressView()
-                            .padding(.trailing, 4)
-                        Text("正在检查更新…")
-                    } else {
-                        Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Spacer()
-                    if let message = updateChecker.lastCheckMessage, !updateChecker.isChecking {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(updateChecker.availableUpdate != nil ? Color("AccentColor") : .secondary)
+                Picker("服务地域", selection: $settings.qwenRegion) {
+                    ForEach(QwenRegion.allCases, id: \.self) { region in
+                        Text(region.displayName).tag(region)
                     }
                 }
-            }
-            .disabled(updateChecker.isChecking)
 
-            Button {
-                updateChecker.openSideStoreUpdate()
-            } label: {
-                Label("导入 SideStore 源（免电脑一键更新）", systemImage: "arrow.up.forward.app")
-            }
-        } header: {
-            Text("应用更新")
-        } footer: {
-            Text("通过 SideStore 订阅公开源后，新版本发布时可直接点击一键更新，无需连接电脑。")
-        }
-    }
+                if settings.qwenRegion == .custom {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("自定义实时 WebSocket 地址")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("wss://llm-xxxx.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime", text: $settings.qwenCustomWSSURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.caption, design: .monospaced))
+                    }
+                }
 
-    // MARK: - Section 4: Advanced & Developer Settings Subpage
+                // 2. DeepSeek Fallback Credentials (optional)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("DeepSeek 备选密钥（选填）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Group {
+                            if revealAPIKey {
+                                TextField("sk-...（不填则自动复用上方密钥）", text: $apiKeyDraft)
+                            } else {
+                                SecureField("sk-...（不填则自动复用上方密钥）", text: $apiKeyDraft)
+                            }
+                        }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.callout, design: .monospaced))
 
-    private var advancedLinkSection: some View {
-        Section {
-            NavigationLink {
-                AdvancedSettingsView(
-                    settings: settings,
-                    capabilities: capabilities,
-                    deepSeekClient: deepSeekClient
-                )
-            } label: {
-                Label("高级与开发者设置", systemImage: "slider.horizontal.3")
-            }
-        }
-    }
+                        Button {
+                            revealAPIKey.toggle()
+                        } label: {
+                            Image(systemName: revealAPIKey ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
-    // MARK: - Section 5: Diagnostics & Troubleshooting (Auto-Redacted Logs)
+                Button {
+                    Task { await saveAndTestDeepSeekConnection() }
+                } label: {
+                    HStack {
+                        if isTestingDeepSeek {
+                            ProgressView().padding(.trailing, 4)
+                            Text("正在测试 DeepSeek 备选连接…")
+                        } else {
+                            Label("测试 DeepSeek 备选连接", systemImage: "checkmark.shield")
+                        }
+                        Spacer()
+                        if case .success(let ms) = deepSeekTestState {
+                            Text("\(ms)ms")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.green)
+                        }
+                    }
+                }
+                .disabled(isTestingDeepSeek)
 
-    private var diagnosticsSection: some View {
-        Section {
-            Button {
-                let text = FuguangLog.exportDiagnosticsText(appVersion: updateChecker.currentVersionDisplay)
-                UIPasteboard.general.string = text
-                showDiagnosticsFeedback("已复制诊断日志（API Key 已自动脱敏）")
-            } label: {
-                Label("复制最近诊断日志", systemImage: "doc.on.doc")
-            }
-
-            Button(role: .destructive) {
-                FuguangLog.clearBuffer()
-                showDiagnosticsFeedback("已清空本地诊断日志")
-            } label: {
-                Label("清空日志", systemImage: "trash")
-            }
-
-            if let feedback = diagnosticsFeedback {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
-                    Text(feedback)
+                if case .failure(let message) = deepSeekTestState {
+                    Text(message)
                         .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if settings.hasAPIKey {
+                    Button("清除 DeepSeek 备选密钥", role: .destructive) {
+                        apiKeyDraft = ""
+                        settings.clearAPIKey()
+                        deepSeekTestState = .idle
+                        syncActiveClientAsync()
+                    }
+                    .font(.caption)
+                }
+
+                // 3. Subpage for Endpoint, Thinking, ProRAW & Hardware Inspector
+                NavigationLink {
+                    AdvancedSettingsSubpage(
+                        settings: settings,
+                        capabilities: capabilities,
+                        deepSeekClient: deepSeekClient
+                    )
+                } label: {
+                    Label("接口参数与镜头能力探测", systemImage: "slider.horizontal.3")
+                }
+
+                // 4. App Version & SideStore Update Tools
+                HStack {
+                    Text("当前版本")
+                    Spacer()
+                    Text(updateChecker.currentVersionDisplay)
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+
+                Button {
+                    Task { await updateChecker.checkForUpdates(silent: false) }
+                } label: {
+                    HStack {
+                        if updateChecker.isChecking {
+                            ProgressView().padding(.trailing, 4)
+                            Text("正在检查更新…")
+                        } else {
+                            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        Spacer()
+                        if let message = updateChecker.lastCheckMessage, !updateChecker.isChecking {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(updateChecker.availableUpdate != nil ? Color("AccentColor") : .secondary)
+                        }
+                    }
+                }
+                .disabled(updateChecker.isChecking)
+
+                Button {
+                    updateChecker.openSideStoreUpdate()
+                } label: {
+                    Label("导入 SideStore 更新源", systemImage: "arrow.up.forward.app")
+                }
+
+                // 5. Redacted Diagnostics Logs
+                Button {
+                    let text = FuguangLog.exportDiagnosticsText(appVersion: updateChecker.currentVersionDisplay)
+                    UIPasteboard.general.string = text
+                    showDiagnosticsFeedback("已复制脱敏诊断日志")
+                } label: {
+                    Label("复制最近诊断日志", systemImage: "doc.on.doc")
+                }
+
+                Button(role: .destructive) {
+                    FuguangLog.clearBuffer()
+                    showDiagnosticsFeedback("已清空本地诊断日志")
+                } label: {
+                    Label("清空诊断日志", systemImage: "trash")
+                }
+
+                if let feedback = diagnosticsFeedback {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                        Text(feedback)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } label: {
+                Label("高级与开发者选项", systemImage: "wrench.and.screwdriver")
+                    .font(.subheadline.weight(.medium))
             }
-        } header: {
-            Text("诊断与排障")
         } footer: {
-            Text("仅保留最近 200 条本地运行记录，复制时会自动脱敏 API Key 与授权令牌。")
+            Text("扶光 \(updateChecker.currentVersionDisplay) · 备选引擎、自定义端点、SideStore 更新与脱敏日志已收纳入高级选项。")
         }
     }
+
+    // MARK: - Actions
 
     private func showDiagnosticsFeedback(_ message: String) {
         diagnosticsFeedback = message
@@ -419,18 +399,17 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Actions
-
-    private func persistAPIKeyIfModified() {
+    private func persistKeysIfModified() {
         let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed != settings.apiKey {
             _ = settings.saveAPIKey(trimmed)
-            syncActiveClientAsync()
         }
         let trimmedQwen = qwenAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedQwen != settings.qwenAPIKey {
             _ = settings.saveQwenAPIKey(trimmedQwen)
         }
+        // Always sync DeepSeekClient so Bailian workspace/region/WSS edits immediately propagate to Darkroom!
+        syncActiveClientAsync()
     }
 
     private func syncActiveClientAsync() {
@@ -440,17 +419,17 @@ public struct SettingsView: View {
         }
     }
 
-    private func saveAndTestConnection() async {
-        persistAPIKeyIfModified()
+    private func saveAndTestDeepSeekConnection() async {
+        persistKeysIfModified()
         let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            connectionResult = .failure("请先输入 AI 密钥")
+            deepSeekTestState = .failure("请先输入 DeepSeek 备选密钥")
             return
         }
 
-        isTestingConnection = true
-        connectionResult = .idle
-        defer { isTestingConnection = false }
+        isTestingDeepSeek = true
+        deepSeekTestState = .idle
+        defer { isTestingDeepSeek = false }
 
         let client: DeepSeekClient
         if let existing = deepSeekClient {
@@ -465,21 +444,21 @@ public struct SettingsView: View {
             let ok = try await client.testConnection()
             let elapsedMs = max(1, Int((Date().timeIntervalSince(start) * 1000.0).rounded()))
             if ok {
-                connectionResult = .success(latencyMs: elapsedMs)
+                deepSeekTestState = .success(latencyMs: elapsedMs)
                 onSettingsChanged?()
             } else {
-                connectionResult = .failure("连接未返回预期结果，请检查接口地址")
+                deepSeekTestState = .failure("连接未返回预期结果，请检查接口地址")
             }
         } catch {
-            connectionResult = .failure(error.localizedDescription)
+            deepSeekTestState = .failure(error.localizedDescription)
         }
     }
 }
 
-// MARK: - Advanced & Developer Settings Subpage
+// MARK: - Subpage: Endpoint, Thinking, ProRAW & Hardware Capability Inspector
 
 @MainActor
-private struct AdvancedSettingsView: View {
+private struct AdvancedSettingsSubpage: View {
     @ObservedObject var settings: AppSettings
     let capabilities: CameraCapabilityProfile
     let deepSeekClient: DeepSeekClient?
@@ -488,7 +467,7 @@ private struct AdvancedSettingsView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("自定义 Base URL")
+                    Text("DeepSeek 自定义 Base URL")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("https://api.deepseek.com", text: $settings.baseURLString)
@@ -502,7 +481,7 @@ private struct AdvancedSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("模型名称")
+                    Text("DeepSeek 模型名称")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("deepseek-flash", text: $settings.modelName)
@@ -514,22 +493,13 @@ private struct AdvancedSettingsView: View {
                         }
                 }
 
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.caption)
-                        .foregroundStyle(Color("AccentColor"))
-                    Text("举稳手机 0.5 秒自动分析构图，切新景自动续接")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Toggle("修图启用深度思考 (Thinking)", isOn: $settings.enableDarkroomThinking)
+                Toggle("暗房启用深度思考 (Thinking)", isOn: $settings.enableDarkroomThinking)
 
                 if settings.enableDarkroomThinking {
                     Picker("思考推理深度", selection: $settings.darkroomReasoningEffort) {
-                        Text("Low（推荐 · 约 1.5–3s）").tag(DeepSeekThinkingConfig.ReasoningEffort.low)
-                        Text("Medium（更细腻）").tag(DeepSeekThinkingConfig.ReasoningEffort.medium)
-                        Text("High（最深入）").tag(DeepSeekThinkingConfig.ReasoningEffort.high)
+                        Text("Low（推荐）").tag(DeepSeekThinkingConfig.ReasoningEffort.low)
+                        Text("Medium").tag(DeepSeekThinkingConfig.ReasoningEffort.medium)
+                        Text("High").tag(DeepSeekThinkingConfig.ReasoningEffort.high)
                     }
                     .onChange(of: settings.darkroomReasoningEffort) { _, _ in
                         syncActiveClientAsync()
@@ -543,7 +513,7 @@ private struct AdvancedSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } header: {
-                Text("接口与推理参数")
+                Text("备选接口与推理参数")
             }
 
             Section {
@@ -554,7 +524,7 @@ private struct AdvancedSettingsView: View {
             } header: {
                 Text("专业原片格式")
             } footer: {
-                Text("RAW / ProRAW 保留更高后期宽容度，但单张照片会占用 25–60 MB 空间；日常拍摄建议关闭。")
+                Text("RAW / ProRAW 保留更高后期宽容度，但单张占用 25–60 MB 空间；日常拍摄建议关闭。")
             }
 
             Section("当前设备镜头能力探测") {
@@ -569,25 +539,13 @@ private struct AdvancedSettingsView: View {
                         ? "实体可变光圈 (\(capabilities.supportedApertureStops.map { formatStop($0) }.joined(separator: ", ")))"
                         : "固定 \(formatStop(capabilities.fixedAperture))（浅景深自动虚化）"
                 )
-                inspectorRow(
-                    label: "ISO 范围",
-                    value: "\(Int(capabilities.minISO)) – \(Int(capabilities.maxISO))"
-                )
-                inspectorRow(
-                    label: "快门范围",
-                    value: "\(formatShutter(capabilities.minShutterSeconds)) – \(formatShutter(capabilities.maxShutterSeconds))"
-                )
-                inspectorRow(
-                    label: "Apple ProRAW",
-                    value: capabilities.supportsProRAW ? "支持" : "不支持"
-                )
-                inspectorRow(
-                    label: "光学防抖 (OIS)",
-                    value: capabilities.hasOpticalImageStabilization ? "已启用" : "无"
-                )
+                inspectorRow(label: "ISO 范围", value: "\(Int(capabilities.minISO)) – \(Int(capabilities.maxISO))")
+                inspectorRow(label: "快门范围", value: "\(formatShutter(capabilities.minShutterSeconds)) – \(formatShutter(capabilities.maxShutterSeconds))")
+                inspectorRow(label: "Apple ProRAW", value: capabilities.supportsProRAW ? "支持" : "不支持")
+                inspectorRow(label: "光学防抖 (OIS)", value: capabilities.hasOpticalImageStabilization ? "已启用" : "无")
             }
         }
-        .navigationTitle("高级与开发者设置")
+        .navigationTitle("接口与镜头探测")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -617,16 +575,12 @@ private struct AdvancedSettingsView: View {
     }
 
     private func formatStop(_ f: Float) -> String {
-        if abs(f - 1.48) < 0.02 {
-            return "ƒ/1.48"
-        }
+        if abs(f - 1.48) < 0.02 { return "ƒ/1.48" }
         return String(format: "ƒ/%.1f", f)
     }
 
     private func formatShutter(_ seconds: Double) -> String {
-        if seconds >= 0.5 {
-            return String(format: "%.1fs", seconds)
-        }
+        if seconds >= 0.5 { return String(format: "%.1fs", seconds) }
         let denom = max(1, Int((1.0 / max(seconds, 1e-6)).rounded()))
         return "1/\(denom)s"
     }

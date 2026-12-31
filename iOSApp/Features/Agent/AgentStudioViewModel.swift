@@ -7,10 +7,15 @@ import SwiftUI
 // MARK: - Studio ViewModel (Parent-Owned — Survives Darkroom Visits & Background Pauses!)
 
 /// Lightweight `@MainActor` coordinator binding BOTH `QwenRealtimeSessionController` + `RealtimeAudioEngine`
-/// (V5.1 default full-duplex audio+video+tools) AND `FuguangAgentRuntime` (DeepSeek fallback) over the shared
-/// `FuguangAgentHardwareBridge` without owning a duplicate `AVCaptureSession`.
+/// (V5.2 Dual-Brain full-duplex audio+video+tools + `qwen3.8-max` Vision Critic) AND `FuguangAgentRuntime`
+/// (DeepSeek fallback) over the shared `FuguangAgentHardwareBridge` without owning a duplicate `AVCaptureSession`.
 @MainActor
 public final class AgentStudioViewModel: ObservableObject {
+    public enum IdleShootIntent: String, CaseIterable, Sendable {
+        case solo = "拍自己"
+        case partner = "帮人拍"
+    }
+
     public let cameraEngine: CameraEngine
     public let dockKit: DockKitGimbalController
     public let voiceDirector: FuguangVoiceDirector
@@ -25,9 +30,12 @@ public final class AgentStudioViewModel: ObservableObject {
 
     @Published public internal(set) var snapshot: AgentSessionSnapshot = .idle()
     @Published public private(set) var isRearCamera: Bool = true
+    @Published public var idleShootIntent: IdleShootIntent = .partner
     @Published public internal(set) var isRealtimeConnected: Bool = false
     @Published public private(set) var isMicMuted: Bool = false
     @Published public internal(set) var shutterFlashOpacity: Double = 0.0
+    @Published public internal(set) var visibleToolToast: String?
+    @Published public internal(set) var recentCapturePopShot: CapturedAgentShot?
     @Published public var environmentPolicy: EnvironmentPolicy = .privateStudio {
         didSet {
             bridge.environmentPolicy = environmentPolicy
@@ -37,11 +45,30 @@ public final class AgentStudioViewModel: ObservableObject {
             snapshot = next
         }
     }
-    @Published public var isSummaryPresented: Bool = false
+    @Published public var isSummaryPresented: Bool = false {
+        didSet {
+            if isSummaryPresented && !oldValue {
+                // Ironclad VETO-2 guard: NEVER leak live mic/speaker audio over the Summary Gallery!
+                stopRealtimeMediaPumps()
+                restoreScreenBrightnessIfNeeded()
+                if snapshot.isRunning {
+                    hasPausedSessionToResume = true
+                    let provider = activeSessionProvider
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if provider == .qwenOmniRealtime {
+                            await self.realtimeController.pause()
+                        } else if provider == .deepseekFlash {
+                            await self.runtime.pause()
+                        }
+                    }
+                }
+            }
+        }
+    }
     @Published public var isPlanSheetExpanded: Bool = false
     @Published public var isListeningForBargeIn: Bool = false
     @Published public var isBlindRearDimmed: Bool = false
-    @Published public var showDockKitNFCTip: Bool = false
     @Published public var hasPausedSessionToResume: Bool = false
     @Published public var showMissingKeyAlert: Bool = false
 
@@ -53,19 +80,21 @@ public final class AgentStudioViewModel: ObservableObject {
         if settings.agentBrainProvider == .qwenOmniRealtime {
             return settings.hasQwenRealtimeCredentials
         }
-        return settings.hasAPIKey
+        return settings.hasConfiguredAIKey
     }
 
     internal var isStudioModeActive: Bool = false
     internal var isSceneActive: Bool = true
     internal var activeSessionProvider: AgentBrainProvider?
-    private var previousPhase: AgentSessionPhase = .idle
-    private var previousCapturedCount: Int = 0
+    internal var previousPhase: AgentSessionPhase = .idle
+    internal var previousCapturedCount: Int = 0
+    internal var lastDisplayedToolToast: String?
     internal var savedScreenBrightness: CGFloat?
-    private var blindRearDimTask: Task<Void, Never>?
-    private var bargeInTask: Task<Void, Never>?
-    private var dockKitTipTask: Task<Void, Never>?
+    internal var blindRearDimTask: Task<Void, Never>?
+    internal var bargeInTask: Task<Void, Never>?
     internal var shutterFlashTask: Task<Void, Never>?
+    internal var toolToastTask: Task<Void, Never>?
+    internal var capturePopTask: Task<Void, Never>?
     internal var realtimeVideoPumpTask: Task<Void, Never>?
     internal var realtimeAudioUploadTask: Task<Void, Never>?
     internal var realtimeAudioContinuation: AsyncStream<Data>.Continuation?
@@ -103,6 +132,7 @@ public final class AgentStudioViewModel: ObservableObject {
         self.runtime = FuguangAgentRuntime(client: deepSeekClient, bridge: hardwareBridge)
         self.realtimeController = QwenRealtimeSessionController(bridge: hardwareBridge)
         self.isRearCamera = (cameraEngine.cameraPosition == .back)
+        self.idleShootIntent = (cameraEngine.cameraPosition == .front) ? .solo : .partner
 
         wireCallbacks()
     }
@@ -192,8 +222,9 @@ public final class AgentStudioViewModel: ObservableObject {
         isStudioModeActive = false
         blindRearDimTask?.cancel()
         bargeInTask?.cancel()
-        dockKitTipTask?.cancel()
         shutterFlashTask?.cancel()
+        toolToastTask?.cancel()
+        capturePopTask?.cancel()
         stopRealtimeMediaPumps()
         restoreScreenBrightnessIfNeeded()
         isListeningForBargeIn = false
@@ -201,7 +232,9 @@ public final class AgentStudioViewModel: ObservableObject {
         isSummaryPresented = false
         isBlindRearDimmed = false
         hasPausedSessionToResume = false
-        showDockKitNFCTip = false
+        visibleToolToast = nil
+        recentCapturePopShot = nil
+        lastDisplayedToolToast = nil
         activeSessionProvider = nil
         await realtimeController.stop()
         await runtime.stop()
@@ -212,7 +245,6 @@ public final class AgentStudioViewModel: ObservableObject {
     public func handleScenePhaseChanged(_ phase: ScenePhase) async {
         guard isStudioModeActive else { return }
         if phase != .active {
-            // Deduplicate `.inactive` -> `.background` transitions so teardown runs strictly once!
             guard isSceneActive else { return }
             isSceneActive = false
             blindRearDimTask?.cancel()
@@ -242,7 +274,6 @@ public final class AgentStudioViewModel: ObservableObject {
         }
     }
 
-    /// Pauses live audio/video cleanly when Settings or another modal sheet opens so testConnection never collides.
     public func handleModalSheetChanged(isPresented: Bool) async {
         guard isStudioModeActive else { return }
         if isPresented {
@@ -257,7 +288,35 @@ public final class AgentStudioViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Session Actions (Dual-Brain: Qwen-Omni Realtime & DeepSeek Fallback)
+    // MARK: - Session Actions (Foolproof 1-Tap Launch, Instant Hero Capture & Zero-Leak Summary)
+
+    /// Selects `拍自己` / `帮人拍` on the idle screen and immediately flips to the matching lens
+    /// (`拍自己` -> front camera so the user sees themselves; `帮人拍` -> rear camera).
+    /// Power users can still manually tap the top-right flip button afterward without clobbering intent.
+    public func selectIdleShootIntent(_ intent: IdleShootIntent) async {
+        noteUserInteraction()
+        idleShootIntent = intent
+        let desiredRear = (intent == .partner)
+        if isRearCamera != desiredRear {
+            await flipCamera()
+        }
+    }
+
+    /// Foolproof 1-tap start respecting the user's selected `拍自己 | 帮人拍` pill (and auto-lens default)
+    /// so desk-propped front selfies NEVER misclassify as `.handheldPhotographer` (`VETO-5`).
+    public func startSelectedIdleShoot() async {
+        let resolvedRole: ShootingRole
+        let goal: String
+        switch idleShootIntent {
+        case .solo:
+            resolvedRole = snapshot.actuatorMode.isGimbalConnected ? .soloGimbal : .soloPropped
+            goal = "拍我自己，帮我调好光线和胶片质感，直接抓拍最自然好看的瞬间"
+        case .partner:
+            resolvedRole = .handheldPhotographer
+            goal = "我拿着手机帮对方拍，请看画面快速调好参数并指挥我构图抓拍"
+        }
+        await startShoot(goal: goal, roleOverride: resolvedRole)
+    }
 
     public func startShoot(
         goal: String?,
@@ -271,7 +330,7 @@ public final class AgentStudioViewModel: ObservableObject {
                 return
             }
         } else {
-            guard settings.hasAPIKey else {
+            guard settings.hasConfiguredAIKey else {
                 showMissingKeyAlert = true
                 return
             }
@@ -287,6 +346,10 @@ public final class AgentStudioViewModel: ObservableObject {
         isBlindRearDimmed = false
         if !preserveSessionState {
             previousCapturedCount = 0
+            recentCapturePopShot = nil
+            visibleToolToast = nil
+            lastDisplayedToolToast = nil
+            bridge.clearSessionShotCache()
         }
 
         bridge.roleOverride = roleOverride
@@ -375,9 +438,77 @@ public final class AgentStudioViewModel: ObservableObject {
         }
     }
 
-    /// 1-tap escape hatch for silent obedience & quiet cafés: attaches fresh frame and nudges immediate shutter/advance.
-    public func sendReadyAndShoot() async {
-        await sendQuickUtterance("我摆好了，直接拍吧！")
+    /// Deterministic Hero Shutter (`拍一张` — `VETO-2`): fires physical shutter immediately via
+    /// `QwenRealtimeSessionController.triggerInstantCapture()` + Vision Critic so tapping NEVER feels dead!
+    public func triggerHeroCapture() async {
+        noteUserInteraction()
+        bargeInTask?.cancel()
+        isListeningForBargeIn = false
+        if activeSessionProvider == .qwenOmniRealtime {
+            if snapshot.phase == .paused || !isRealtimeConnected {
+                await resumePausedSession()
+                guard isRealtimeConnected else { return }
+            }
+            realtimeAudio.flushPlayback()
+            await realtimeController.triggerInstantCapture()
+        } else {
+            await sendQuickUtterance("我摆好了，立刻抓拍一张！")
+        }
+    }
+
+    /// Opens the Summary Gallery while IMMEDIATELY pausing live mic/speaker audio (`VETO-2`).
+    public func openSummarySafely() async {
+        noteUserInteraction()
+        bargeInTask?.cancel()
+        isListeningForBargeIn = false
+        stopRealtimeMediaPumps()
+        restoreScreenBrightnessIfNeeded()
+        if snapshot.isRunning {
+            hasPausedSessionToResume = true
+            if activeSessionProvider == .qwenOmniRealtime {
+                await realtimeController.pause()
+            } else {
+                await runtime.pause()
+            }
+        }
+        isSummaryPresented = true
+    }
+
+    /// 1-Tap `收工 (N)` during active shoot (`VETO-2`): cleanly stops live audio/mic and opens Summary
+    /// with all captured shots intact (or resets to idle if 0 shots were taken).
+    public func wrapUpAndOpenSummary() async {
+        noteUserInteraction()
+        bargeInTask?.cancel()
+        isListeningForBargeIn = false
+        stopRealtimeMediaPumps()
+        restoreScreenBrightnessIfNeeded()
+        hasPausedSessionToResume = false
+        isBlindRearDimmed = false
+
+        guard snapshot.capturedCount > 0 else {
+            await finishAndResetToIdle()
+            return
+        }
+
+        let preservedShots = snapshot.capturedShots
+        let preservedTopIDs = snapshot.topShotIDs
+        let preservedPlan = snapshot.shootPlan
+        let preservedWrap = snapshot.wrapSummary
+
+        // Clear activeSessionProvider BEFORE stop() so onConnectionStateChanged(false) never sets hasPausedSessionToResume!
+        activeSessionProvider = nil
+        await realtimeController.stop()
+        await runtime.stop()
+
+        var finalSnap = snapshot
+        finalSnap.phase = .finished
+        finalSnap.capturedShots = preservedShots
+        finalSnap.topShotIDs = preservedTopIDs
+        finalSnap.shootPlan = preservedPlan
+        finalSnap.wrapSummary = preservedWrap
+        snapshot = finalSnap
+        previousPhase = .finished
+        isSummaryPresented = true
     }
 
     public func triggerBargeInVoice() {
@@ -460,10 +591,16 @@ public final class AgentStudioViewModel: ObservableObject {
         hasPausedSessionToResume = false
         stopRealtimeMediaPumps()
         restoreScreenBrightnessIfNeeded()
+        toolToastTask?.cancel()
+        capturePopTask?.cancel()
+        visibleToolToast = nil
+        recentCapturePopShot = nil
+        lastDisplayedToolToast = nil
         activeSessionProvider = nil
         previousCapturedCount = 0
         await realtimeController.stop()
         await runtime.stop()
+        bridge.clearSessionShotCache()
         await refreshIdleHardwareContext()
     }
 
@@ -478,31 +615,6 @@ public final class AgentStudioViewModel: ObservableObject {
         scheduleBlindRearDimTimerIfNeeded()
     }
 
-    public func setPreferredLens(rear: Bool) async {
-        noteUserInteraction()
-        let desired: AVCaptureDevice.Position = rear ? .back : .front
-        guard cameraEngine.cameraPosition != desired else { return }
-        await flipCamera()
-    }
-
-    public func toggleDockKitTipIfUndocked() {
-        noteUserInteraction()
-        guard !snapshot.actuatorMode.isGimbalConnected else { return }
-        withAnimation(.snappy(duration: 0.2)) {
-            showDockKitNFCTip.toggle()
-        }
-        dockKitTipTask?.cancel()
-        if showDockKitNFCTip {
-            dockKitTipTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 4_500_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    self?.showDockKitNFCTip = false
-                }
-            }
-        }
-    }
-
     public func noteUserInteraction() {
         if isBlindRearDimmed {
             withAnimation(.easeOut(duration: 0.2)) {
@@ -510,112 +622,5 @@ public final class AgentStudioViewModel: ObservableObject {
             }
         }
         scheduleBlindRearDimTimerIfNeeded()
-    }
-
-    public func makeDarkroomInput(for shot: CapturedAgentShot) async -> DarkroomSessionInput? {
-        if let localID = shot.phAssetLocalID, !localID.isEmpty {
-            if let loaded = try? await photoExporter.loadAssetForDarkroom(localIdentifier: localID) {
-                let existing = persistenceStore.fetchProject(phAssetLocalID: localID)
-                var input = DarkroomSessionInput.fromLoadedAsset(loaded, existingProject: existing)
-                if input.initialRecipe.isIdentity && !shot.recipe.isIdentity {
-                    input = DarkroomSessionInput(
-                        phAssetLocalID: loaded.phAssetLocalID,
-                        imageData: loaded.imageData,
-                        isRAW: loaded.isRAW,
-                        isProRAW: loaded.isRAW,
-                        initialRecipe: shot.recipe
-                    )
-                }
-                return input
-            }
-        }
-        if let data = shot.thumbnailData, !data.isEmpty {
-            return DarkroomSessionInput(
-                phAssetLocalID: shot.phAssetLocalID,
-                imageData: data,
-                isRAW: false,
-                isProRAW: false,
-                initialRecipe: shot.recipe
-            )
-        }
-        return nil
-    }
-
-    // MARK: - Internal Helpers (Snapshot Sync, Softbox Brightness, Shutter Flash)
-
-    private func applyRuntimeSnapshot(_ updated: AgentSessionSnapshot) {
-        let oldPhase = previousPhase
-        let oldCount = previousCapturedCount
-        previousPhase = updated.phase
-        previousCapturedCount = updated.capturedCount
-        snapshot = updated
-
-        syncScreenSoftboxBrightness(mode: updated.studioLightMode, intensity: updated.studioLightIntensity)
-
-        if updated.capturedCount > oldCount && isStudioModeActive {
-            triggerAgentShutterFlash()
-        }
-
-        if updated.phase == .capturing || updated.phase == .movingCamera {
-            if isPlanSheetExpanded {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    isPlanSheetExpanded = false
-                }
-            }
-        }
-
-        if updated.phase == .finished && oldPhase != .finished && isStudioModeActive {
-            stopRealtimeMediaPumps()
-            restoreScreenBrightnessIfNeeded()
-            isBlindRearDimmed = false
-            isSummaryPresented = true
-        }
-
-        if activeSessionProvider == .qwenOmniRealtime {
-            if updated.phase.isError {
-                stopRealtimeMediaPumps()
-            } else if updated.phase == .paused && !isRealtimeConnected {
-                stopRealtimeMediaPumps()
-                hasPausedSessionToResume = true
-            }
-        }
-
-        if !updated.isRunning {
-            blindRearDimTask?.cancel()
-            isBlindRearDimmed = false
-        } else if !oldPhase.isRunning {
-            scheduleBlindRearDimTimerIfNeeded()
-        }
-    }
-
-    private func refreshIdleHardwareContext() async {
-        let ctx = await bridge.currentShootingContext()
-        isRearCamera = ctx.3
-        var next = snapshot
-        next.actuatorMode = ctx.0
-        next.shootingRole = ctx.1
-        next.environmentPolicy = ctx.2
-        next.isRearCameraBlindMode = ctx.3 && (ctx.1 == .soloGimbal || ctx.1 == .soloPropped)
-        snapshot = next
-    }
-
-    private func scheduleBlindRearDimTimerIfNeeded() {
-        blindRearDimTask?.cancel()
-        guard isStudioModeActive,
-              snapshot.isRunning,
-              snapshot.isRearCameraBlindMode else {
-            isBlindRearDimmed = false
-            return
-        }
-        blindRearDimTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 45_000_000_000)
-            guard !Task.isCancelled, let self else { return }
-            guard self.isStudioModeActive,
-                  self.snapshot.isRunning,
-                  self.snapshot.isRearCameraBlindMode else { return }
-            withAnimation(.easeInOut(duration: 0.35)) {
-                self.isBlindRearDimmed = true
-            }
-        }
     }
 }

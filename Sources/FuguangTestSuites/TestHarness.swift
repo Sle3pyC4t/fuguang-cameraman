@@ -452,6 +452,9 @@ public enum FuguangTestRegistry {
         },
         TestSuiteDescriptor(id: "qwen_realtime_sim", title: "V5.1 Qwen-Omni Behavioral Timeline Simulations") { runner in
             await QwenRealtimeSimulationTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "qwen_vision_critic", title: "V5.2 Dual-Brain Vision Critic & Safety Nets") { runner in
+            await QwenVisionCriticTestSuite.runAll(&runner)
         }
     ]
 

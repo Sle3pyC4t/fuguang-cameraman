@@ -196,19 +196,19 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
             throw DeepSeekError.invalidRequest("Agent conversation must not be empty.")
         }
 
-        let thinking: DeepSeekThinkingConfig = enableThinking
-            ? .enabled(effort: configuration.darkroomReasoningEffort)
-            : .disabled
+        let thinking: DeepSeekThinkingConfig? = configuration.omitThinkingPayload
+            ? nil
+            : (enableThinking ? .enabled(effort: configuration.darkroomReasoningEffort) : .disabled)
         let wireMessages = AgentWireMessage.sanitizedForWireRequest(
             messages,
-            stripAllReasoning: !enableThinking
+            stripAllReasoning: configuration.omitThinkingPayload || !enableThinking
         )
         let requestPayload = AgentChatRequest(
             model: configuration.model,
             messages: wireMessages,
             tools: tools,
             thinking: thinking,
-            temperature: enableThinking ? nil : 0.3,
+            temperature: (thinking?.type == .enabled) ? nil : 0.3,
             maxTokens: min(max(maxTokens, 64), 8192)
         )
 
@@ -317,9 +317,21 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         _ payload: DeepSeekChatRequest,
         timeout: TimeInterval
     ) async throws -> String {
+        let effectivePayload: DeepSeekChatRequest = configuration.omitThinkingPayload
+            ? DeepSeekChatRequest(
+                model: payload.model,
+                messages: payload.messages,
+                thinking: nil,
+                temperature: payload.temperature,
+                maxTokens: payload.maxTokens,
+                responseFormat: payload.responseFormat,
+                stream: payload.stream
+            )
+            : payload
+
         let bodyData: Data
         do {
-            bodyData = try JSONEncoder().encode(payload)
+            bodyData = try JSONEncoder().encode(effectivePayload)
         } catch {
             throw DeepSeekError.invalidRequest("Failed to encode chat request: \(error.localizedDescription)")
         }

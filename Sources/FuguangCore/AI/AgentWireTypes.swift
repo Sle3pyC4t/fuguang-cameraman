@@ -477,7 +477,7 @@ public struct AgentChatRequest: Codable, Sendable, Equatable {
     public let messages: [AgentWireMessage]
     public let tools: [AgentToolDefinition]?
     public let toolChoice: String?
-    public let thinking: DeepSeekThinkingConfig
+    public let thinking: DeepSeekThinkingConfig?
     public let temperature: Double?
     public let maxTokens: Int
     public let stream: Bool
@@ -486,7 +486,7 @@ public struct AgentChatRequest: Codable, Sendable, Equatable {
         model: String = DeepSeekConfiguration.defaultModel,
         messages: [AgentWireMessage],
         tools: [AgentToolDefinition],
-        thinking: DeepSeekThinkingConfig,
+        thinking: DeepSeekThinkingConfig? = nil,
         temperature: Double? = nil,
         maxTokens: Int
     ) {
@@ -496,7 +496,7 @@ public struct AgentChatRequest: Codable, Sendable, Equatable {
         self.toolChoice = tools.isEmpty ? nil : "auto"
         self.thinking = thinking
         // Per DeepSeek V4.1 Flash spec, omit temperature when thinking is enabled.
-        self.temperature = thinking.type == .enabled ? nil : temperature
+        self.temperature = thinking?.type == .enabled ? nil : temperature
         self.maxTokens = maxTokens
         self.stream = false
     }

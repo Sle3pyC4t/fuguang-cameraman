@@ -111,7 +111,7 @@ public struct BurstPickerView: View {
                     } label: {
                         Image(systemName: "sparkles")
                     }
-                    .disabled(isAnalyzing || boundedFrames.count < 2 || !settings.hasAPIKey)
+                    .disabled(isAnalyzing || boundedFrames.count < 2 || !settings.hasConfiguredAIKey)
                     .accessibilityLabel("重新 AI 挑片")
                 }
             }
@@ -138,7 +138,7 @@ public struct BurstPickerView: View {
             }
             .task {
                 await decodeAllThumbnails()
-                if settings.hasAPIKey && boundedFrames.count >= 2 && selectionResult == nil {
+                if settings.hasConfiguredAIKey && boundedFrames.count >= 2 && selectionResult == nil {
                     await runAISelection()
                 }
             }
@@ -224,7 +224,7 @@ public struct BurstPickerView: View {
                     Text(errorMessage)
                         .font(.caption)
                         .foregroundStyle(.orange)
-                } else if !settings.hasAPIKey {
+                } else if !settings.hasConfiguredAIKey {
                     Image(systemName: "hand.tap")
                         .foregroundStyle(.secondary)
                     Text("滑动缩略图，挑出你最满意的一张。")
@@ -234,7 +234,7 @@ public struct BurstPickerView: View {
 
                 Spacer(minLength: 4)
 
-                if settings.hasAPIKey && boundedFrames.count >= 2 && !isAnalyzing {
+                if settings.hasConfiguredAIKey && boundedFrames.count >= 2 && !isAnalyzing {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) {
                             showPreferenceField.toggle()
@@ -264,7 +264,7 @@ public struct BurstPickerView: View {
                 }
             }
 
-            if showPreferenceField && settings.hasAPIKey && boundedFrames.count >= 2 {
+            if showPreferenceField && settings.hasConfiguredAIKey && boundedFrames.count >= 2 {
                 HStack(spacing: 8) {
                     TextField("比如：优先选笑容最自然的", text: $userPreferenceNote)
                         .font(.caption)

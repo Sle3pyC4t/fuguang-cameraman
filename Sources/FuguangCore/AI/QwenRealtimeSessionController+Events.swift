@@ -71,12 +71,17 @@ extension QwenRealtimeSessionController {
             FuguangLog.info("Qwen-Omni VAD speech_started -> flushed playback", category: .agent)
 
         case .speechStopped:
+            hasSentAudioSinceLastCommit = false
             FuguangLog.info("Qwen-Omni VAD speech_stopped", category: .agent)
             if !isPaused && !isCapturingShutter && snapshot.phase == .listening {
                 snapshot.phase = .thinking
                 await publishSnapshot()
                 armThinkingWatchdog(generation: gen)
             }
+
+        case .inputAudioBufferCommitted:
+            hasSentAudioSinceLastCommit = false
+            FuguangLog.debug("Qwen-Omni input_audio_buffer.committed -> reset audio-before-image gate", category: .network)
 
         case .inputAudioTranscriptionCompleted(_, let transcript):
             let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,6 +101,7 @@ extension QwenRealtimeSessionController {
             cancelPlaybackDrainFallback()
             activeResponseID = responseID ?? "resp_\(UUID().uuidString.prefix(8))"
             currentTranscriptBuffer = ""
+            currentResponseFinalTranscript = ""
             currentResponseAudioChunks = 0
             currentResponseAudioBytes = 0
             queuedToolCallsForResponse.removeAll()
@@ -126,6 +132,7 @@ extension QwenRealtimeSessionController {
             currentTranscriptBuffer += delta
             let clean = AgentPromptBuilder.sanitizeSpokenCopy(currentTranscriptBuffer)
             if !clean.isEmpty {
+                currentResponseFinalTranscript = clean
                 snapshot.latestSubtitle = clean
                 if snapshot.phase != .speaking && !isCapturingShutter && snapshot.phase != .movingCamera {
                     snapshot.phase = .speaking
@@ -142,6 +149,7 @@ extension QwenRealtimeSessionController {
             currentTranscriptBuffer = ""
             if !clean.isEmpty {
                 responseHadAssistantSpeech = true
+                currentResponseFinalTranscript = clean
                 snapshot.latestSubtitle = clean
                 await publishSnapshot()
             }
@@ -152,6 +160,7 @@ extension QwenRealtimeSessionController {
             let clean = AgentPromptBuilder.sanitizeSpokenCopy(text)
             if !clean.isEmpty && currentTranscriptBuffer.isEmpty {
                 responseHadAssistantSpeech = true
+                currentResponseFinalTranscript = clean
                 snapshot.latestSubtitle = clean
                 await publishSnapshot()
             }
@@ -202,7 +211,7 @@ extension QwenRealtimeSessionController {
                 let reason = errorMessage ?? "服务本轮生成失败"
                 FuguangLog.error("Qwen-Omni response.done failed: \(reason)", category: .network)
                 isRemoteAudioPlaying = false
-                snapshot.latestSubtitle = "刚才网络抖了一下，直接说话或点「好了 · 拍」继续！"
+                snapshot.latestSubtitle = "刚才网络抖了一下，直接说话或点「拍一张」继续！"
                 snapshot.phase = .listening
                 await publishSnapshot()
                 return
@@ -211,6 +220,23 @@ extension QwenRealtimeSessionController {
             if !queuedBatch.isEmpty {
                 dispatchToolBatch(queuedBatch, generation: gen)
                 return
+            }
+
+            // V5.2 Verbal `tools: 0` Safety Net (`VETO-2`): inspect ONLY this response's transcript!
+            let spoken = currentResponseFinalTranscript
+            currentResponseFinalTranscript = ""
+            let fallbackKey = responseID ?? "resp_\(snapshot.turnCount)_\(spoken.prefix(12))"
+            if !spoken.isEmpty && lastVerbalFallbackResponseID != fallbackKey {
+                if let waitForCountdown = Self.verbalCaptureFallbackMode(for: spoken), !isCapturingShutter {
+                    lastVerbalFallbackResponseID = fallbackKey
+                    launchVerbalCaptureFallback(waitForCountdownDrain: waitForCountdown, generation: gen)
+                    return
+                }
+                if Self.matchesVerbalFinishIntent(spoken) && !snapshot.capturedShots.isEmpty {
+                    lastVerbalFallbackResponseID = fallbackKey
+                    launchVerbalFinishFallback(summary: spoken, generation: gen)
+                    return
+                }
             }
 
             if isRemoteAudioPlaying && audioBytes > 0 {
@@ -224,6 +250,11 @@ extension QwenRealtimeSessionController {
 
         case .error(let code, let message):
             cancelThinkingWatchdog()
+            if message.localizedCaseInsensitiveContains("append image before append audio") {
+                hasSentAudioSinceLastCommit = false
+                FuguangLog.warning("Qwen-Omni recoverable audio-before-image warning: \(message)", category: .network)
+                return
+            }
             if let code, Self.nonFatalServerErrorCodes.contains(code) {
                 FuguangLog.warning("Qwen-Omni non-fatal server warning (\(code)): \(message)", category: .network)
                 if activeResponseID == nil && snapshot.phase == .thinking {
@@ -375,7 +406,7 @@ extension QwenRealtimeSessionController {
         }
     }
 
-    private func shouldAwaitPlaybackDrainBeforeTool(_ item: QueuedToolCall) -> Bool {
+    internal func shouldAwaitPlaybackDrainBeforeTool(_ item: QueuedToolCall) -> Bool {
         guard isRemoteAudioPlaying, let tool = AgentToolName(tolerant: item.name) else { return false }
         switch tool {
         case .finishShoot:
@@ -383,14 +414,17 @@ extension QwenRealtimeSessionController {
         case .captureShot:
             let data = item.arguments.data(using: .utf8)
             let parsed = data.flatMap { try? JSONDecoder().decode(AgentJSONValue.self, from: $0) }
+            let rawStyle = (parsed?["style"]?.stringValue ?? "").lowercased().replacingOccurrences(of: "_", with: "")
+            let isStillCountdown = rawStyle == "stillcountdown"
             let countdown = parsed?["countdown_from"]?.intValue ?? 0
-            return countdown == 0
+            // V5.2 Instant Candid: candidMotion / burstBest fire IMMEDIATELY (0ms) — ONLY explicit stillCountdown waits!
+            return isStillCountdown && countdown == 0
         default:
             return false
         }
     }
 
-    private func waitForRemotePlaybackDrainIfNeeded(maxSeconds: Double, generation gen: UInt64) async {
+    internal func waitForRemotePlaybackDrainIfNeeded(maxSeconds: Double, generation gen: UInt64) async {
         guard isRemoteAudioPlaying, !isPaused, gen == generationID else { return }
         let timeoutNanos = UInt64(max(maxSeconds, 0.1) * 1_000_000_000)
         let fallback = Task { [weak self] in
@@ -463,7 +497,7 @@ extension QwenRealtimeSessionController {
                 totalVideoFramesSent += 1
                 lastVideoFrameBytes = fresh.jpegData.count
             }
-            let nudge = "[现场自动检查] 用户已按你刚才的指令调整好并保持静止，请直接看最新这一帧：已经到位就立刻简短倒数 3、2、1 并调用 capture_shot 抓拍；严禁重复念叨同一个身体动作！"
+            let nudge = "[现场自动检查] 用户已按你刚才的指令调整好并保持静止，请直接看最新这一帧：已经到位就 0 废话或最多吐 2–4 字（「好，别动！」）立刻调用 capture_shot(countdown_from: 0, style: \"candidMotion\") 抓拍；严禁播报「我要开始抓拍了」，严禁重复念叨同一个身体动作！"
             try await transport.send(text: QwenRealtimeClientEvent.conversationUserTextCreate(text: nudge))
             try await transport.send(text: QwenRealtimeClientEvent.responseCreate())
             armThinkingWatchdog(generation: gen)
@@ -492,7 +526,7 @@ extension QwenRealtimeSessionController {
         guard gen == generationID, connectionActive, !isPaused, !isCapturingShutter else { return }
         guard activeResponseID == nil, !hasRunningToolBatch, snapshot.phase == .thinking else { return }
         FuguangLog.warning("Qwen-Omni .thinking watchdog fired after \(String(format: "%.1fs", thinkingWatchdogSeconds)); recovering to .listening", category: .network)
-        snapshot.latestSubtitle = "刚才响应有点慢，直接说话或点「好了 · 拍」继续！"
+        snapshot.latestSubtitle = "刚才响应有点慢，直接说话或点「拍一张」继续！"
         snapshot.phase = .listening
         await publishSnapshot()
     }

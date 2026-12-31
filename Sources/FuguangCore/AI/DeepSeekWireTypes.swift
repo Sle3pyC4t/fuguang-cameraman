@@ -181,7 +181,7 @@ public struct DeepSeekChatMessage: Codable, Sendable, Equatable {
 public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
     public let model: String
     public let messages: [DeepSeekChatMessage]
-    public let thinking: DeepSeekThinkingConfig
+    public let thinking: DeepSeekThinkingConfig?
     public let temperature: Double?
     public let maxTokens: Int
     public let responseFormat: DeepSeekResponseFormat
@@ -190,7 +190,7 @@ public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
     public init(
         model: String = DeepSeekConfiguration.defaultModel,
         messages: [DeepSeekChatMessage],
-        thinking: DeepSeekThinkingConfig,
+        thinking: DeepSeekThinkingConfig? = nil,
         temperature: Double? = nil,
         maxTokens: Int,
         responseFormat: DeepSeekResponseFormat = .jsonObject,
@@ -200,7 +200,7 @@ public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
         self.messages = messages
         self.thinking = thinking
         // Per DeepSeek V4.1 Flash spec, omit temperature when thinking is enabled.
-        self.temperature = thinking.type == .enabled ? nil : temperature
+        self.temperature = thinking?.type == .enabled ? nil : temperature
         self.maxTokens = maxTokens
         self.responseFormat = responseFormat
         self.stream = stream
@@ -383,6 +383,9 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
     public var darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort
     /// Per-step timeout for the V4.0 continuous Vision + Tool-Calling agent loop.
     public var agentTimeout: TimeInterval
+    /// When `true`, omits the DeepSeek-specific `thinking` field from chat completion payloads so
+    /// OpenAI-compatible endpoints (e.g. Alibaba Cloud Bailian `compatible-mode`) accept requests cleanly.
+    public var omitThinkingPayload: Bool
 
     public init(
         baseURL: URL = DeepSeekConfiguration.defaultBaseURL,
@@ -392,7 +395,8 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         burstTimeout: TimeInterval = 25.0,
         connectionTestTimeout: TimeInterval = 10.0,
         darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort = .low,
-        agentTimeout: TimeInterval = 15.0
+        agentTimeout: TimeInterval = 15.0,
+        omitThinkingPayload: Bool = false
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -402,6 +406,7 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         self.connectionTestTimeout = max(1.0, connectionTestTimeout)
         self.darkroomReasoningEffort = darkroomReasoningEffort
         self.agentTimeout = max(1.0, agentTimeout)
+        self.omitThinkingPayload = omitThinkingPayload
     }
 
     /// Resolves the full `/chat/completions` endpoint URL while preserving any version prefix

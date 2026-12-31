@@ -81,9 +81,15 @@ public final class ViewfinderViewModel: ObservableObject {
     @Published public var cinemaWhisperText: String?
     @Published public var activeHiddenFrame: HiddenFrameSuggestion?
 
+    private static let cameraModeDefaultsKey = "com.fuguang.cameraman.settings.cameraMode"
+
     // MARK: - Published Mode, Capture & Modal Routing State
 
-    @Published public var appCameraMode: ViewfinderScreen.FuguangMode = .freeShoot
+    @Published public var appCameraMode: ViewfinderScreen.FuguangMode = .aiPhotographer {
+        didSet {
+            UserDefaults.standard.set(appCameraMode.rawValue, forKey: Self.cameraModeDefaultsKey)
+        }
+    }
     @Published public var dismissedDockKitPrompt: Bool = false
     @Published public var selfTimer: SelfTimerDuration = .off
     @Published public var countdownRemaining: Int?
@@ -118,7 +124,14 @@ public final class ViewfinderViewModel: ObservableObject {
 
     // MARK: - Init
 
-    public init() {}
+    public init() {
+        if let saved = UserDefaults.standard.string(forKey: Self.cameraModeDefaultsKey),
+           let parsed = ViewfinderScreen.FuguangMode(rawValue: saved) {
+            self.appCameraMode = parsed
+        } else {
+            self.appCameraMode = .aiPhotographer
+        }
+    }
 
     // MARK: - Computed Helpers
 

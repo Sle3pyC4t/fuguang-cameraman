@@ -64,6 +64,11 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     /// True while V5.0 Qwen Realtime owns full-duplex `.voiceChat` audio (`RealtimeAudioEngine`)
     /// so `FuguangVoiceDirector` TTS never stomps on the live voice session.
     internal var isRealtimeAudioManagedExternally: Bool = false
+    internal var cachedSessionShots: [String: CachedSessionShotEntry] = [:]
+    internal var activeLookLabel: String?
+    internal var activeToolToast: String?
+    internal var activeToolToastTimestamp: TimeInterval = 0.0
+    private static let toolToastTTLSeconds: TimeInterval = 2.6
 
 
     // MARK: - Init
@@ -93,6 +98,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     public func enterStudioSession(useRealtimeAudio: Bool = false) {
         isStudioActive = true
         isRealtimeAudioManagedExternally = useRealtimeAudio
+        if cachedSessionShots.isEmpty {
+            clearSessionShotCache()
+        }
         voiceDirector.environmentPolicy = environmentPolicy
         if !useRealtimeAudio {
             voiceDirector.activateStudioAudioSession()
@@ -101,7 +109,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         refreshThermalProfileForCurrentLens()
     }
 
-    /// Tears down Studio audio, turns off physical studio fill lights, and restores 60fps Viewfinder cadence.
+    /// Tears down Studio audio, turns off physical studio fill lights, wipes temporary session cache,
+    /// and restores 60fps Viewfinder cadence.
     public func exitStudioSession() async {
         isStudioActive = false
         interruptGeneration &+= 1
@@ -112,6 +121,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         _ = await cameraEngine.setRearTorchLevel(0.0)
         activeStudioLightMode = .off
         activeStudioLightIntensity = 0.0
+        activeLookLabel = nil
+        activeToolToast = nil
+        activeToolToastTimestamp = 0.0
+        clearSessionShotCache()
         cameraEngine.setStudioPowerProfile(fps: 60)
         motionTracker.setAutoSteadyPaused(false)
     }
@@ -435,6 +448,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         framingMode: GimbalFramingMode?
     ) async throws -> String {
         var appliedNotes: [String] = []
+        var toastParts: [String] = []
+        var updatedLookLabel: String?
 
         // 1. Live aspect ratio (`4:3`, `16:9`, `1:1`).
         if let rawAspect = aspectRatio?.trimmingCharacters(in: .whitespacesAndNewlines), !rawAspect.isEmpty {
@@ -448,6 +463,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             if let ratio = parsedRatio {
                 cameraEngine.setCaptureAspectRatio(ratio)
                 appliedNotes.append("画幅 \(ratio.rawValue)")
+                toastParts.append(ratio.rawValue)
             }
         }
 
@@ -470,9 +486,12 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             )
             if let z = plan.zoomFactor {
                 appliedNotes.append(String(format: "变焦 %.1fx", z))
+                let zText = abs(z - z.rounded()) < 0.05 ? "\(Int(z.rounded()))×" : String(format: "%.1f×", z)
+                toastParts.append(z >= 1.8 ? "\(zText) 人像" : zText)
             }
             if let ev = plan.resolvedEVBias, abs(ev) > 0.01 {
                 appliedNotes.append(String(format: "曝光 %+.1fEV", ev))
+                toastParts.append(ev < 0 ? String(format: "柔压高光 %+.1fEV", ev) : String(format: "提亮 %+.1fEV", ev))
             }
             if let wb = plan.whiteBalance {
                 appliedNotes.append("色温 \(Int(wb.kelvin.rounded()))K")
@@ -484,8 +503,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
         // 3. 3D Film LUT with smooth 0.45s optical develop morph (accepts "" / "none" / "original" as reset).
         if let rawLUT = filmLUTID?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if let lutNote = applyFilmLUT(idOrName: rawLUT) {
-                appliedNotes.append(lutNote)
+            if let lutResult = applyFilmLUT(idOrName: rawLUT) {
+                appliedNotes.append("胶片：\(lutResult.note)")
+                toastParts.append(lutResult.note)
+                updatedLookLabel = lutResult.lookLabel
             }
         }
 
@@ -504,6 +525,14 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
+        if !toastParts.isEmpty && !isRealtimeAudioManagedExternally {
+            let summary = toastParts.prefix(3).joined(separator: " · ")
+            emitActionToast("✨ 已调好：\(summary)", lookLabel: updatedLookLabel)
+        } else if let updatedLookLabel = updatedLookLabel {
+            let cleanLook = updatedLookLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            activeLookLabel = cleanLook.isEmpty ? nil : cleanLook
+        }
+
         return appliedNotes.isEmpty ? "镜头参数保持不变。" : "已应用：\(appliedNotes.joined(separator: "，"))。"
     }
 
@@ -518,10 +547,14 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
         switch mode {
         case .off:
+            let wasOn = (activeStudioLightMode != .off)
             _ = await cameraEngine.setRearTorchLevel(0.0)
             activeStudioLightMode = .off
             activeStudioLightIntensity = 0.0
             syncStudioLightSnapshot()
+            if wasOn && !isRealtimeAudioManagedExternally {
+                emitActionToast("已关闭柔光补光")
+            }
             return "已关闭手机补光灯。"
 
         case .screenRing:
@@ -531,6 +564,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             activeStudioLightWarmth = warmth
             activeStudioLightIntensity = effective
             syncStudioLightSnapshot()
+            if !isRealtimeAudioManagedExternally {
+                let warmthLabel = warmth == .warm ? "柔和暖补光" : (warmth == .cool ? "清透冷补光" : "柔和自然光")
+                emitActionToast("💡 已开启\(warmthLabel)")
+            }
             return "已点亮屏幕柔光环（\(warmth.rawValue)，亮度 \(Int((effective * 100).rounded()))%）。"
 
         case .rearTorch:
@@ -541,6 +578,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 activeStudioLightWarmth = warmth
                 activeStudioLightIntensity = effective
                 syncStudioLightSnapshot()
+                if !isRealtimeAudioManagedExternally {
+                    let warmthLabel = warmth == .warm ? "柔和暖补光" : (warmth == .cool ? "清透冷补光" : "柔和自然光")
+                    emitActionToast("💡 已开启\(warmthLabel)")
+                }
                 return "当前为前置镜头，已改为点亮屏幕柔光环补光（亮度 \(Int((effective * 100).rounded()))%）。"
             }
             let torchLevel = Float(0.15 + (0.40 * clampedIntensity))
@@ -549,6 +590,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             activeStudioLightWarmth = warmth
             activeStudioLightIntensity = ok ? clampedIntensity : 0.0
             syncStudioLightSnapshot()
+            if ok && !isRealtimeAudioManagedExternally {
+                emitActionToast("💡 已开启后置柔光补光")
+            }
             return ok
                 ? "已开启后置柔光补光灯（亮度 \(Int((clampedIntensity * 100).rounded()))%）。"
                 : "当前设备无法开启后置补光灯。"
@@ -575,62 +619,16 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         enriched.studioLightMode = activeStudioLightMode
         enriched.studioLightWarmth = activeStudioLightWarmth
         enriched.studioLightIntensity = activeStudioLightIntensity
+        if enriched.activeLookLabel == nil {
+            enriched.activeLookLabel = activeLookLabel
+        }
+        if enriched.activeToolToast == nil,
+           let toast = activeToolToast,
+           (ProcessInfo.processInfo.systemUptime - activeToolToastTimestamp) < Self.toolToastTTLSeconds {
+            enriched.activeToolToast = toast
+        }
         latestSnapshot = enriched
         onSnapshot?(enriched)
-    }
-
-
-    internal func applyFilmLUT(idOrName raw: String) -> String? {
-        let lower = raw.lowercased()
-        if lower.isEmpty || lower == "none" || lower == "original" || lower == "identity" || raw == "原图" {
-            cameraEngine.animateLivePreviewRecipe(
-                to: .identity,
-                presetID: UserPresetDTO.originalPresetID,
-                intensity: 1.0,
-                duration: 0.45
-            )
-            return "胶片：原图"
-        }
-
-        let catalog = (persistenceStore?.presets ?? []) + UserPresetDTO.builtInPresets
-        if let matchedPreset = catalog.first(where: { preset in
-            preset.recipe.film.lutID?.lowercased() == lower
-                || preset.filmDNA?.lutID.lowercased() == lower
-                || preset.name.lowercased() == lower
-        }) {
-            if let dna = matchedPreset.filmDNA {
-                _ = FilmLUTEngine.compileAndRegisterFilmDNA(dna)
-            }
-            cameraEngine.animateLivePreviewRecipe(
-                to: matchedPreset.recipe,
-                presetID: matchedPreset.id,
-                intensity: 1.0,
-                duration: 0.45
-            )
-            return "胶片：\(matchedPreset.name)"
-        }
-
-        if FilmLUTEngine.isLUTRegistered(id: raw) {
-            let recipe = ColorRecipe(
-                styleName: raw,
-                film: FilmAdjustments(
-                    grainAmount: 0.08,
-                    grainSize: 1.0,
-                    halationAmount: 0.0,
-                    vignetteIntensity: 0.06,
-                    lutID: raw,
-                    lutIntensity: 0.92
-                )
-            )
-            cameraEngine.animateLivePreviewRecipe(
-                to: recipe,
-                presetID: nil,
-                intensity: 1.0,
-                duration: 0.45
-            )
-            return "胶片 LUT：\(raw)"
-        }
-        return nil
     }
 
     internal func currentActuatorSnapshot() -> ActuatorMode {
@@ -649,6 +647,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         }
         if let override = roleOverride {
             return override
+        }
+        // VETO-5 fix: front camera without gimbal is always solo propped/selfie, even if tapping Start shook the gyro!
+        if cameraEngine.cameraPosition == .front {
+            return .soloPropped
         }
         return current.defaultShootingRole
     }

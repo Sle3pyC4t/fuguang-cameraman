@@ -183,7 +183,7 @@ extension DarkroomScreen {
     internal func generateAndPresentMasterContactSheet() async {
         guard scenePhase == .active else { return }
 
-        if !settings.hasAPIKey {
+        if !settings.hasConfiguredAIKey {
             withAnimation(.snappy) {
                 showMissingKeyPrompt = true
             }
@@ -364,7 +364,7 @@ extension DarkroomScreen {
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        if !settings.hasAPIKey {
+        if !settings.hasConfiguredAIKey {
             withAnimation(.snappy) {
                 showMissingKeyPrompt = true
             }

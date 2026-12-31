@@ -347,6 +347,12 @@ public struct CapturedAgentShot: Identifiable, Equatable, Hashable, Sendable {
     public var verdictReason: String?
     /// Lightweight gallery thumbnail (`<= 240px`, `~10 KB`).
     public var thumbnailData: Data?
+    /// Optional lightweight ungraded original JPEG data for hold-to-compare before/after in Summary.
+    public var originalUnfilteredData: Data?
+    /// Vision Critic 0–100 aesthetic/technical score (`nil` when unrated).
+    public var criticScore: Int?
+    /// Concise Vision Critic issue tags (empty when spotless or unrated).
+    public var criticIssues: [String]
 
     public init(
         shotID: String = UUID().uuidString,
@@ -356,7 +362,10 @@ public struct CapturedAgentShot: Identifiable, Equatable, Hashable, Sendable {
         recipe: ColorRecipe = .identity,
         verdictPassed: Bool? = nil,
         verdictReason: String? = nil,
-        thumbnailData: Data? = nil
+        thumbnailData: Data? = nil,
+        originalUnfilteredData: Data? = nil,
+        criticScore: Int? = nil,
+        criticIssues: [String] = []
     ) {
         let trimmedID = shotID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.shotID = trimmedID.isEmpty ? UUID().uuidString : trimmedID
@@ -367,6 +376,11 @@ public struct CapturedAgentShot: Identifiable, Equatable, Hashable, Sendable {
         self.verdictPassed = verdictPassed
         self.verdictReason = verdictReason
         self.thumbnailData = thumbnailData
+        self.originalUnfilteredData = originalUnfilteredData
+        self.criticScore = criticScore.map { min(max($0, 0), 100) }
+        self.criticIssues = criticIssues
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     public var hasVerdict: Bool { verdictPassed != nil }
@@ -376,6 +390,20 @@ public struct CapturedAgentShot: Identifiable, Equatable, Hashable, Sendable {
         copy.verdictPassed = passed
         let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.verdictReason = (trimmed?.isEmpty == false) ? trimmed : nil
+        return copy
+    }
+
+    public func withCriticEvaluation(
+        passed: Bool,
+        reason: String?,
+        score: Int?,
+        issues: [String]
+    ) -> CapturedAgentShot {
+        var copy = withVerdict(passed: passed, reason: reason)
+        copy.criticScore = score.map { min(max($0, 0), 100) }
+        copy.criticIssues = issues
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         return copy
     }
 }

@@ -256,7 +256,7 @@ extension ViewfinderScreen {
 
     internal func toggleAutoGuidance() {
         let nextState = !settings.isAutoGuidanceEnabled
-        if nextState && !settings.hasAPIKey {
+        if nextState && !settings.hasConfiguredAIKey {
             presentMissingKeyBanner()
             return
         }
@@ -271,7 +271,7 @@ extension ViewfinderScreen {
         }
     }
     internal var cameraModeSwitchStrip: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 12) {
             ForEach(FuguangMode.allCases, id: \.self) { mode in
                 let isSelected = (viewModel.appCameraMode == mode)
                 Button {
@@ -281,31 +281,43 @@ extension ViewfinderScreen {
                         viewModel.appCameraMode = mode
                     }
                 } label: {
-                    VStack(spacing: 3) {
-                        HStack(spacing: 4) {
-                            if mode == .aiPhotographer {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10, weight: .bold))
-                            }
-                            Text(mode.rawValue)
-                                .font(.system(size: 12.5, weight: isSelected ? .heavy : .semibold))
+                    HStack(spacing: 5) {
+                        if mode == .aiPhotographer {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .bold))
                         }
-                        .foregroundStyle(isSelected ? Color("AccentColor") : .white.opacity(0.62))
-
-                        Capsule()
-                            .fill(isSelected ? Color("AccentColor") : .clear)
-                            .frame(width: 22, height: 2.5)
+                        Text(mode.rawValue)
+                            .font(.system(size: 13.5, weight: isSelected ? .heavy : .semibold))
                     }
-                    .frame(minWidth: 72, minHeight: 28)
+                    .foregroundStyle(isSelected ? .black : .white.opacity(0.76))
+                    .padding(.horizontal, 16)
+                    .frame(minWidth: 96, minHeight: 34)
+                    .background(
+                        isSelected ? Color("AccentColor") : Color.white.opacity(0.08),
+                        in: Capsule()
+                    )
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        .frame(minHeight: 44)
+        .padding(.vertical, 2)
         .background(Color.black)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let target: FuguangMode = value.translation.width < 0 ? .freeShoot : .aiPhotographer
+                    guard viewModel.appCameraMode != target else { return }
+                    FuguangHapticsEngine.shared.playFilmRollDetent()
+                    withAnimation(.snappy(duration: 0.22)) {
+                        viewModel.appCameraMode = target
+                    }
+                }
+        )
     }
 
     internal func handleCameraModeChanged(_ newMode: FuguangMode) {

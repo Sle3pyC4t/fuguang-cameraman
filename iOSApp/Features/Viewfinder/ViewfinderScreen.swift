@@ -39,8 +39,8 @@ public struct ViewfinderScreen: View {
     public let photoExporter: PhotoExportActor
 
     public enum FuguangMode: String, CaseIterable {
-        case freeShoot = "自由拍"
         case aiPhotographer = "AI 摄影师"
+        case freeShoot = "自由拍"
     }
 
     internal typealias SelfTimerDuration = ViewfinderViewModel.SelfTimerDuration
@@ -92,7 +92,7 @@ public struct ViewfinderScreen: View {
     internal var shouldAutoSteadyRun: Bool {
         viewModel.appCameraMode == .freeShoot
             && settings.isAutoGuidanceEnabled
-            && settings.hasAPIKey
+            && settings.hasConfiguredAIKey
             && scenePhase == .active
             && viewModel.activeCover == nil
             && !hasAnyModalSheet
@@ -316,20 +316,31 @@ public struct ViewfinderScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // ONE lean Portrait VStack — MTKView NEVER rebuilds or resizes on physical rotation OR V4.0 mode switch!
+            // ONE lean Portrait VStack — MTKView NEVER rebuilds or jumps (0pt height shift!) on rotation OR mode switch!
             VStack(spacing: 0) {
-                if viewModel.appCameraMode == .freeShoot && !cameraEngine.isCameraControlsFullscreen {
-                    topBar
+                ZStack {
+                    viewfinderCanvas
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(.horizontal, 4)
+
+                    if viewModel.appCameraMode == .freeShoot && !cameraEngine.isCameraControlsFullscreen {
+                        VStack(spacing: 0) {
+                            topBar
+                                .background(
+                                    LinearGradient(
+                                        colors: [Color.black.opacity(0.68), Color.black.opacity(0.0)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                            Spacer(minLength: 0)
+                            bottomControlDeck
+                        }
+                        .transition(.opacity)
+                    }
                 }
 
-                viewfinderCanvas
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .padding(.horizontal, 4)
-
                 if !cameraEngine.isCameraControlsFullscreen {
-                    if viewModel.appCameraMode == .freeShoot {
-                        bottomControlDeck
-                    }
                     cameraModeSwitchStrip
                 }
             }
@@ -347,7 +358,12 @@ public struct ViewfinderScreen: View {
         .onCameraCaptureEvent(isEnabled: isCameraCaptureReady) { event in
             guard event.phase == .ended else { return }
             if viewModel.appCameraMode == .aiPhotographer {
-                Task { await agentViewModel.togglePauseResume() }
+                guard !agentViewModel.isSummaryPresented else { return }
+                if agentViewModel.snapshot.isRunning {
+                    Task { await agentViewModel.triggerHeroCapture() }
+                } else {
+                    Task { await agentViewModel.togglePauseResume() }
+                }
             } else {
                 triggerSingleCapture()
             }
@@ -394,6 +410,9 @@ public struct ViewfinderScreen: View {
                 selectedPresetID: cameraEngine.activePresetID
             )
             refreshCachedGalleryThumbnail()
+            if viewModel.appCameraMode == .aiPhotographer {
+                Task { await agentViewModel.enterStudioMode() }
+            }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -508,7 +527,7 @@ public struct ViewfinderScreen: View {
                 motionTracker.hapticsEnabled = enabled
                 FuguangHapticsEngine.shared.isEnabled = enabled
             }
-            .onChange(of: settings.hasAPIKey) { _, hasKey in
+            .onChange(of: settings.hasConfiguredAIKey) { _, hasKey in
                 if hasKey {
                     viewModel.showMissingKeyBanner = false
                     viewModel.autoSteadyOfflineBackoffUntil = nil

@@ -421,6 +421,18 @@ public final class AppSettings: ObservableObject {
         hasQwenAPIKey && makeQwenRealtimeConfiguration().isConfigured
     }
 
+    /// True when the user has configured EITHER Bailian Qwen OR DeepSeek credentials,
+    /// unlocking single-key AI Darkroom (`✦ 一拍三境`), Film DNA, Burst Picker, and Director (`VETO-4`).
+    public var hasConfiguredAIKey: Bool {
+        hasAPIKey || hasQwenRealtimeCredentials
+    }
+
+    /// Routes Darkroom / Contact Sheet / Film DNA / Free-Shoot Director through Bailian's OpenAI-compatible
+    /// endpoint (`qwen3.8-max`, `omitThinkingPayload = true`) whenever no separate DeepSeek key is configured.
+    public var usesBailianForDarkroom: Bool {
+        !hasAPIKey && hasQwenRealtimeCredentials
+    }
+
     public func makeQwenRealtimeConfiguration() -> QwenRealtimeConfiguration {
         QwenRealtimeConfiguration(
             workspaceID: qwenWorkspaceID,
@@ -448,14 +460,28 @@ public final class AppSettings: ObservableObject {
     }
 
     public var deepSeekConfiguration: DeepSeekConfiguration {
-        DeepSeekConfiguration(
+        if usesBailianForDarkroom,
+           let bailianURL = try? makeQwenRealtimeConfiguration().resolveCompatibleChatCompletionsURL() {
+            return DeepSeekConfiguration(
+                baseURL: bailianURL,
+                model: QwenRealtimeConfiguration.defaultVisionCriticModel,
+                directorTimeout: 8.5,
+                darkroomTimeout: 30.0,
+                burstTimeout: 30.0,
+                connectionTestTimeout: 10.0,
+                darkroomReasoningEffort: darkroomReasoningEffort,
+                omitThinkingPayload: true
+            )
+        }
+        return DeepSeekConfiguration(
             baseURL: resolvedBaseURL,
             model: resolvedModelName,
             directorTimeout: DeepSeekConfiguration().directorTimeout,
             darkroomTimeout: 25.0,
             burstTimeout: 25.0,
             connectionTestTimeout: 10.0,
-            darkroomReasoningEffort: darkroomReasoningEffort
+            darkroomReasoningEffort: darkroomReasoningEffort,
+            omitThinkingPayload: false
         )
     }
 
@@ -467,10 +493,17 @@ public final class AppSettings: ObservableObject {
         )
     }
 
-    /// Synchronizes an existing shared `DeepSeekClient` with the latest URL/model/effort preferences.
+    /// Synchronizes an existing shared `DeepSeekClient` with the latest URL/model/effort preferences,
+    /// seamlessly using Bailian `qwen3.8-max` (`/compatible-mode/v1`) when no separate DeepSeek key is set.
     public func syncClient(_ client: DeepSeekClient) async {
         await client.updateConfiguration(deepSeekConfiguration)
-        await client.updateAPIKey(hasAPIKey ? apiKey : nil)
+        if hasAPIKey {
+            await client.updateAPIKey(apiKey)
+        } else if hasQwenRealtimeCredentials {
+            await client.updateAPIKey(qwenAPIKey)
+        } else {
+            await client.updateAPIKey(nil)
+        }
     }
 
     /// Resets endpoint & model settings to DeepSeek V4.1 Flash production defaults.

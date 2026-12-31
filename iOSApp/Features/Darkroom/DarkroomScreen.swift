@@ -21,6 +21,8 @@ public struct DarkroomSessionInput: Identifiable, @unchecked Sendable {
     /// Optional in-flight PhotoKit save task started right after shutter so Darkroom opens in <16ms
     /// and attaches the resulting `phAssetLocalID` asynchronously (zero open freeze, zero duplicate saves).
     public let pendingAssetSaveTask: Task<String?, Never>?
+    /// When `true`, automatically launches `一拍三境 · 大师印相灯箱` as soon as the working image finishes decoding.
+    public let autoLaunchContactSheet: Bool
 
     public init(
         id: UUID = UUID(),
@@ -34,7 +36,8 @@ public struct DarkroomSessionInput: Identifiable, @unchecked Sendable {
         virtualApertureBlurRadius: Double = 0.0,
         initialRecipe: ColorRecipe = .identity,
         initialChatHistory: [ChatTurnDTO] = [],
-        pendingAssetSaveTask: Task<String?, Never>? = nil
+        pendingAssetSaveTask: Task<String?, Never>? = nil,
+        autoLaunchContactSheet: Bool = false
     ) {
         self.id = id
         self.phAssetLocalID = phAssetLocalID
@@ -48,6 +51,7 @@ public struct DarkroomSessionInput: Identifiable, @unchecked Sendable {
         self.initialRecipe = initialRecipe
         self.initialChatHistory = initialChatHistory
         self.pendingAssetSaveTask = pendingAssetSaveTask
+        self.autoLaunchContactSheet = autoLaunchContactSheet
     }
 
     public static func fromCapturedPhoto(
@@ -101,8 +105,8 @@ public struct DarkroomSessionInput: Identifiable, @unchecked Sendable {
 public struct DarkroomScreen: View {
     internal enum BottomTab: String, CaseIterable, Identifiable {
         case filters = "滤镜"
-        case aiEdit = "AI 修图"
-        case adjust = "微调"
+        case aiEdit = "一拍三境 & AI"
+        case adjust = "手调"
 
         var id: String { rawValue }
     }
@@ -319,6 +323,7 @@ public struct DarkroomScreen: View {
                     variants: viewModel.contactSheetResult?.variants ?? [],
                     curatorNote: viewModel.contactSheetResult?.curatorNote ?? "",
                     renderedImages: viewModel.contactSheetImages,
+                    originalPreviewImage: viewModel.originalPreviewImage,
                     isRendering: viewModel.isGeneratingContactSheet,
                     isExporting: viewModel.isExporting,
                     feedbackToast: viewModel.statusToast,
@@ -379,6 +384,10 @@ public struct DarkroomScreen: View {
                 async let attachTask: Void = attachPendingAssetLocalIDIfNeeded()
                 await loadInitialImagesAndMasks()
                 _ = await attachTask
+                if input.autoLaunchContactSheet && viewModel.contactSheetResult == nil {
+                    selectedTab = .aiEdit
+                    await generateAndPresentMasterContactSheet()
+                }
             }
             .onChange(of: viewModel.activeRecipe) { _, _ in
                 if scenePhase == .active {
@@ -403,7 +412,7 @@ public struct DarkroomScreen: View {
                     }
                 }
             }
-            .onChange(of: settings.hasAPIKey) { _, hasKey in
+            .onChange(of: settings.hasConfiguredAIKey) { _, hasKey in
                 if hasKey {
                     showMissingKeyPrompt = false
                 }

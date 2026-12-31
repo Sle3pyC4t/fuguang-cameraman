@@ -1,26 +1,98 @@
 import FuguangCore
 import SwiftUI
+@preconcurrency import UIKit
 
 extension AgentStudioView {
 
-    internal var dockKitNFCTipBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wave.3.right.circle.fill")
+    // MARK: - Live "AI 正在调相机" Action Toast & Polaroid Capture Pop-In (`VETO-6`)
+
+    internal func liveToolToastPill(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "wand.and.stars")
+                .font(.caption.weight(.bold))
                 .foregroundStyle(Color("AccentColor"))
-            Text("Flow 2 Pro 开机后贴一下手机背面 NFC 即可自动连接")
-                .font(.caption.weight(.semibold))
+            Text(message)
+                .font(.caption.weight(.bold))
                 .foregroundStyle(.white)
-                .lineLimit(2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(Color.black.opacity(0.84))
+            }
+        )
+        .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.48), radius: 8, y: 3)
+        .allowsHitTesting(false)
+    }
+
+    internal func polaroidCapturePopCard(shot: CapturedAgentShot, totalCount: Int) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Color.black
+                if let data = shot.thumbnailData, let img = UIImage(data: data) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+            .frame(width: 44, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: shot.verdictPassed == true ? "checkmark.seal.fill" : (shot.verdictPassed == false ? "arrow.triangle.2.circlepath.circle.fill" : "camera.shutter.button.fill"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(shot.verdictPassed == true ? emerald : Color("AccentColor"))
+                    Text("已拍第 \(max(totalCount, 1)) 张")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                    if let score = shot.criticScore, score > 0 {
+                        let outOfTen = score > 10 ? max(1, min(10, Int((Double(score) / 10.0).rounded()))) : score
+                        Text("\(outOfTen)/10")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(shot.verdictPassed == true ? emerald : Color("AccentColor"), in: Capsule())
+                    }
+                }
+
+                if let reason = shot.verdictReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                } else {
+                    Text("正在放大看细节审片…")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                }
+            }
+
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(studioFrostedCardBackground(cornerRadius: 14))
+        .onTapGesture {
+            Task { await viewModel.openSummarySafely() }
+        }
     }
+
+    // MARK: - Status Banners
 
     internal var resumePausedBanner: some View {
         let isDropped = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected
@@ -36,48 +108,46 @@ extension AgentStudioView {
             .foregroundStyle(.white)
             .lineLimit(1)
             Spacer(minLength: 4)
-            Button(isDropped ? "重新连接" : "继续上次拍摄") {
+            Button(isDropped ? "重新连接" : "继续拍摄") {
                 Task { await viewModel.resumePausedSession() }
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(.black)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
             .background(Color("AccentColor"), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.black.opacity(0.86), in: Capsule())
-        .overlay(Capsule().strokeBorder((isDropped ? Color.red : Color("AccentColor")).opacity(0.65), lineWidth: 0.9))
+        .padding(.vertical, 6)
+        .background(studioFrostedCapsuleBackground)
     }
 
     internal var missingAPIKeyBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "key.fill")
                 .foregroundStyle(Color("AccentColor"))
-            Text(
-                viewModel.settings.agentBrainProvider == .qwenOmniRealtime
-                    ? "请先配置百炼 API Key 与业务空间 ID 以开启通义实时摄影师"
-                    : "请先配置 DeepSeek AI 密钥以开启 AI 摄影师"
-            )
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.white)
-            .lineLimit(2)
+            Text("只需 1 步配置 AI 密钥，即可开启扶光摄影师")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
             Spacer(minLength: 4)
-            Button("去设置") {
+            Button("去配置") {
                 viewModel.showMissingKeyAlert = false
                 onOpenSettings()
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(.black)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
             .background(Color("AccentColor"), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9))
+        .background(studioFrostedCardBackground(cornerRadius: 14))
     }
 
     internal func blindRearAutoDimShield(snapshot: AgentSessionSnapshot) -> some View {
@@ -87,7 +157,7 @@ extension AgentStudioView {
                 Image(systemName: "camera.aperture")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(Color("AccentColor").opacity(0.75))
-                Text("后置高清盲拍省电运行中")
+                Text("后置高清省电拍摄中")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white.opacity(0.85))
                 Text(snapshot.phase.displayLabel)
@@ -171,12 +241,12 @@ internal struct ShootPlanChecklistCard: View {
             }
         }
         .padding(14)
-        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color("AccentColor").opacity(0.55), lineWidth: 0.9)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
         )
-        .shadow(color: .black.opacity(0.65), radius: 12, y: 4)
+        .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
     }
 }
 

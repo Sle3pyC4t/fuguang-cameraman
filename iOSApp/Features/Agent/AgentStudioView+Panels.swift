@@ -1,203 +1,171 @@
 import FuguangCore
 import SwiftUI
+@preconcurrency import UIKit
 
 extension AgentStudioView {
 
-    // MARK: - Top Studio Bar (Clean 44×44 HIG Targets)
+    // MARK: - Top Studio Bar (Clean Apple-Craft, >=44×44 HIG Targets, High-Contrast Scrim over Bright Ceilings)
 
     internal func topStudioBar(snapshot: AgentSessionSnapshot) -> some View {
-        let isCompactActiveBar = snapshot.isRunning || snapshot.phase == .paused
-        return HStack(spacing: 4) {
-            // Hardware Actuator Badge (`🔗 Flow 2 Pro` / `固定自拍` / `手持拍`)
-            Button {
-                viewModel.toggleDockKitTipIfUndocked()
-            } label: {
+        let isActiveOrPaused = snapshot.isRunning || snapshot.phase == .paused
+        return HStack(spacing: 6) {
+            // 1. Emerald Gimbal Pill ONLY when Flow 2 Pro is physically connected (ZERO undocked NFC nag!)
+            if snapshot.actuatorMode.isGimbalConnected {
                 HStack(spacing: 4) {
-                    Image(systemName: snapshot.actuatorMode.isGimbalConnected ? "link" : (snapshot.actuatorMode.isStationaryProp ? "iphone.gen3" : "hand.raised.fill"))
+                    Image(systemName: "link")
                         .font(.system(size: 11, weight: .bold))
-                    Text(actuatorCompactTitle(snapshot.actuatorMode))
-                        .font(.system(size: 11, weight: .bold))
+                    Text(snapshot.actuatorMode.shortAccessoryName ?? "Flow 2 Pro")
+                        .font(.system(size: 11.5, weight: .bold))
                         .lineLimit(1)
                 }
-                .foregroundStyle(snapshot.actuatorMode.isGimbalConnected ? .black : .white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(
-                    snapshot.actuatorMode.isGimbalConnected ? emerald : Color.black.opacity(0.72),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        snapshot.actuatorMode.isGimbalConnected ? Color.white.opacity(0.35) : Color("AccentColor").opacity(0.65),
-                        lineWidth: 0.9
-                    )
-                )
-                .frame(minHeight: 40)
-                .contentShape(Rectangle())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 36)
+                .background(emerald, in: Capsule())
+                .frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
 
-            // 1-Tap Private Studio / Public Space Toggle (compact icon during active/paused to fit 393pt cleanly!)
+            // 2. Clean Voice Guidance / Silent Subtitle Toggle (readable over #FFFFFF bright ceilings!)
             Button {
                 viewModel.noteUserInteraction()
+                FuguangHapticsEngine.shared.playFilmRollDetent()
                 withAnimation(.snappy(duration: 0.18)) {
                     viewModel.environmentPolicy = (viewModel.environmentPolicy == .privateStudio) ? .publicSpace : .privateStudio
                 }
             } label: {
-                if isCompactActiveBar {
+                if isActiveOrPaused {
                     Image(systemName: viewModel.environmentPolicy == .privateStudio ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(viewModel.environmentPolicy == .privateStudio ? .white : Color("AccentColor"))
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.72), in: Circle())
-                        .overlay(
-                            Circle().strokeBorder(
-                                viewModel.environmentPolicy == .privateStudio ? Color.white.opacity(0.22) : Color("AccentColor").opacity(0.75),
-                                lineWidth: 0.9
-                            )
-                        )
                         .frame(width: 40, height: 40)
+                        .background(studioFrostedCircleBackground)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 } else {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: viewModel.environmentPolicy == .privateStudio ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(viewModel.environmentPolicy == .privateStudio ? "私密外放" : "公共静音")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(viewModel.environmentPolicy == .privateStudio ? "语音指导" : "静音字幕")
+                            .font(.system(size: 12, weight: .bold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(viewModel.environmentPolicy == .privateStudio ? .white : Color("AccentColor"))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.72), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            viewModel.environmentPolicy == .privateStudio ? Color.white.opacity(0.22) : Color("AccentColor").opacity(0.75),
-                            lineWidth: 0.9
-                        )
-                    )
-                    .frame(minHeight: 40)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 38)
+                    .background(studioFrostedCapsuleBackground)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("切换私密外放与公共静音模式")
+            .accessibilityLabel("切换语音指导与静音字幕模式")
 
-            Spacer(minLength: 2)
-
-            // Tappable Shoot Plan Progress Pill (`1/3 窗边侧颜 ▾`)
-            if let plan = snapshot.shootPlan, plan.totalCount > 0 {
-                Button {
-                    viewModel.noteUserInteraction()
-                    withAnimation(.snappy(duration: 0.2)) {
-                        viewModel.isPlanSheetExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(plan.progressText)
-                            .font(.system(size: 11, weight: .bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Image(systemName: viewModel.isPlanSheetExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.74), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+            // 3. Subtle Persistent Active Look Badge during shooting (clamped so 393pt never overflows even with Flow 2 Pro!)
+            if isActiveOrPaused, let look = snapshot.activeLookLabel, !look.isEmpty {
+                let compactLook = snapshot.actuatorMode.isGimbalConnected
+                    ? String(look.split(separator: "·").first ?? Substring(look)).trimmingCharacters(in: .whitespaces)
+                    : look
+                HStack(spacing: 4) {
+                    Image(systemName: "film")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color("AccentColor"))
+                    Text(compactLook)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: snapshot.actuatorMode.isGimbalConnected ? 84 : 100, minHeight: 34)
+                .background(studioFrostedCapsuleBackground)
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
             }
 
-            // Compact Mic Mute Button (only while running — hidden when paused so top bar never overflows 393pt!)
-            if viewModel.isUsingQwenRealtime && snapshot.isRunning {
+            Spacer(minLength: 4)
+
+            // 4. Right Controls: max 2-3 clean 44×44 buttons (zero 393pt overflow!)
+            if isActiveOrPaused && viewModel.isUsingQwenRealtime && snapshot.isRunning {
                 Button {
                     viewModel.toggleMicMute()
                 } label: {
                     Image(systemName: viewModel.isMicMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 13.5, weight: .bold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(viewModel.isMicMuted ? .red : emerald)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.68), in: Circle())
                         .frame(width: 40, height: 40)
+                        .background(studioFrostedCircleBackground)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(viewModel.isMicMuted ? "取消静音" : "静音麦克风")
+                .accessibilityLabel(viewModel.isMicMuted ? "取消静音麦克风" : "静音麦克风")
             }
 
-            // Compact Settings Gear (when idle/paused/finished/error for 1-tap voice/key tweaks)
-            if !snapshot.isRunning {
+            // Flip Lens Button (`44×44`)
+            Button {
+                FuguangHapticsEngine.shared.playFilmRollDetent()
+                Task { await viewModel.flipCamera() }
+            } label: {
+                if isActiveOrPaused {
+                    Image(systemName: "arrow.triangle.2.circlepath.camera")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(studioFrostedCircleBackground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(viewModel.isRearCamera ? "后置" : "前置")
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 38)
+                    .background(studioFrostedCapsuleBackground)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(viewModel.isRearCamera ? "当前后置镜头，点按切换前置" : "当前前置镜头，点按切换后置")
+
+            if isActiveOrPaused {
+                Button {
+                    Task { await viewModel.togglePauseResume() }
+                } label: {
+                    Image(systemName: snapshot.phase == .paused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(snapshot.phase == .paused ? Color("AccentColor") : .white)
+                        .frame(width: 40, height: 40)
+                        .background(studioFrostedCircleBackground)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(snapshot.phase == .paused ? "继续拍摄" : "暂停拍摄")
+            } else {
                 Button {
                     viewModel.noteUserInteraction()
                     onOpenSettings()
                 } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 14, weight: .semibold))
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.68), in: Circle())
                         .frame(width: 40, height: 40)
+                        .background(studioFrostedCircleBackground)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("打开设置")
             }
-
-            // Flip Camera Button
-            Button {
-                Task { await viewModel.flipCamera() }
-            } label: {
-                Image(systemName: "arrow.triangle.2.circlepath.camera")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.black.opacity(0.68), in: Circle())
-                    .frame(width: 40, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换前后镜头")
-
-            // Pause / Resume Button (when active or paused)
-            if snapshot.isRunning || snapshot.phase == .paused {
-                Button {
-                    Task { await viewModel.togglePauseResume() }
-                } label: {
-                    Image(systemName: snapshot.phase == .paused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(snapshot.phase == .paused ? Color("AccentColor") : .white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.68), in: Circle())
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(snapshot.phase == .paused ? "继续拍摄" : "暂停拍摄")
-            }
         }
     }
 
-    private func actuatorCompactTitle(_ mode: ActuatorMode) -> String {
-        switch mode {
-        case .dockKitGimbal(_, _, _, _, let yaw, let pitch, _):
-            let name = mode.shortAccessoryName ?? "Flow 2 Pro"
-            if abs(yaw) >= 1.5 || abs(pitch) >= 1.5 {
-                return "\(name) \(Int(yaw.rounded()))°"
-            }
-            return name
-        case .stationaryProp:
-            return "固定自拍"
-        case .humanHandheld:
-            return "手持拍"
-        }
-    }
-
-
-    // MARK: - Adaptive Bottom Studio Console (Zero-Thinking Idle / 40cm Handheld / 2.5m Solo)
+    // MARK: - Adaptive Bottom Studio Console (Foolproof 1-Tap Idle / Clean Active Console)
 
     @ViewBuilder
     internal func bottomStudioConsole(snapshot: AgentSessionSnapshot) -> some View {
@@ -211,112 +179,117 @@ extension AgentStudioView {
     }
 
     private func idleLaunchConsole(snapshot: AgentSessionSnapshot) -> some View {
-        let isRear = viewModel.isRearCamera
-        return VStack(spacing: 10) {
+        VStack(spacing: 12) {
             if case .error(let msg) = snapshot.phase, !msg.isEmpty {
                 Text(msg)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.red.opacity(0.84), in: Capsule())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.red.opacity(0.88), in: Capsule())
+                    .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
             }
 
-            // Quick Lens Preference (`后置高清盲拍` / `前置看着拍`)
+            // Minimal 2-Way Role Pill (`拍自己 | 帮人拍`) — flips lens automatically on tap (`VETO-5`)!
             HStack(spacing: 4) {
-                lensPreferenceButton(title: "后置高清盲拍", isSelected: isRear) {
-                    Task { await viewModel.setPreferredLens(rear: true) }
-                }
-                lensPreferenceButton(title: "前置看着拍", isSelected: !isRear) {
-                    Task { await viewModel.setPreferredLens(rear: false) }
+                ForEach(AgentStudioViewModel.IdleShootIntent.allCases, id: \.self) { intent in
+                    let isSelected = viewModel.idleShootIntent == intent
+                    Button {
+                        FuguangHapticsEngine.shared.playFilmRollDetent()
+                        Task { await viewModel.selectIdleShootIntent(intent) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: intent == .solo ? "person.fill" : "person.2.fill")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text(intent.rawValue)
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(isSelected ? .black : .white.opacity(0.88))
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 38)
+                        .background(isSelected ? Color("AccentColor") : .clear, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(3)
-            .background(.black.opacity(0.72), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+            .padding(.horizontal, 4)
+            .background(studioFrostedCapsuleBackground)
 
-            // 4 Plain-Chinese 1-Tap Scenario Chips (Zero-Thinking Launch!)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    quickStartChip(title: "拍我自己", icon: "person.fill") {
-                        let role: ShootingRole = snapshot.actuatorMode.isGimbalConnected ? .soloGimbal : .soloPropped
-                        Task { await viewModel.startShoot(goal: "拍我自己，帮我拍几张高级自然的照片", roleOverride: role) }
+            // ONE Hero Start CTA (or 1-Step Setup CTA when credentials aren't configured yet!)
+            HStack(spacing: 10) {
+                if viewModel.hasActiveProviderCredentials {
+                    Button {
+                        FuguangHapticsEngine.shared.playFilmRollDetent()
+                        Task { await viewModel.startSelectedIdleShoot() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.headline.weight(.bold))
+                            Text("开始让扶光拍")
+                                .font(.headline.weight(.heavy))
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 54)
+                        .background(
+                            LinearGradient(
+                                colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        )
+                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                        .contentShape(Rectangle())
                     }
-                    quickStartChip(title: "帮别人拍", icon: "person.2.fill") {
-                        Task { await viewModel.startShoot(goal: "我手里拿着手机帮朋友拍，指挥我怎么移动和让对方怎么摆", roleOverride: .handheldPhotographer) }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        onOpenSettings()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "key.fill")
+                                .font(.subheadline.weight(.bold))
+                            Text("1 步配置开启扶光 →")
+                                .font(.headline.weight(.heavy))
+                        }
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 54)
+                        .background(
+                            LinearGradient(
+                                colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        )
+                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                        .contentShape(Rectangle())
                     }
-                    quickStartChip(title: "拍美食·宠物", icon: "cup.and.saucer.fill") {
-                        Task { await viewModel.startShoot(goal: "帮我拍眼前的美食或宠物，快速出 1 到 2 张最有质感的照片", roleOverride: .handheldPhotographer) }
-                    }
-                    quickStartChip(title: "你看着拍", icon: "sparkles") {
-                        Task { await viewModel.startShoot(goal: "你直接看画面自己定风格和构图，带我拍好看就行", roleOverride: nil) }
-                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 4)
-            }
-
-            // Primary Glowing CTA + Optional Existing Selects Button
-            HStack(spacing: 8) {
-                Button {
-                    Task { await viewModel.startShoot(goal: nil, roleOverride: nil) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.headline.weight(.bold))
-                        Text("✨ 帮我拍大片")
-                            .font(.headline.weight(.heavy))
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 52)
-                    .background(
-                        LinearGradient(
-                            colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .shadow(color: Color("AccentColor").opacity(0.35), radius: 10, y: 3)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
 
                 if snapshot.capturedCount > 0 {
                     Button {
-                        viewModel.isSummaryPresented = true
+                        Task { await viewModel.openSummarySafely() }
                     } label: {
-                        Text("成片 (\(snapshot.capturedCount))")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 52)
-                            .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
-                            )
-                            .contentShape(Rectangle())
+                        latestThumbnailStackLabel(snapshot: snapshot, height: 54)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
     private func compactHandheldConsole(snapshot: AgentSessionSnapshot) -> some View {
-        VStack(spacing: 8) {
-            // Compact 40cm-readable subtitle card (keeps viewfinder wide open!)
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     phaseBadge(snapshot: snapshot)
-                    if let tool = snapshot.lastToolSummary, !tool.isEmpty {
-                        Text(tool)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .lineLimit(1)
-                    }
                     Spacer(minLength: 0)
                 }
 
@@ -326,41 +299,37 @@ extension AgentStudioView {
                     .lineLimit(2)
                     .minimumScaleFactor(0.88)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+            .background(studioFrostedCardBackground(cornerRadius: 16))
             .onTapGesture {
-                // Prevent accidental palm touches on the back screen during Blind Rear 48MP mode
                 if !snapshot.isRearCameraBlindMode {
                     viewModel.triggerBargeInVoice()
                 }
             }
 
-            // Compact 2-button action row
-            activeActionButtons(snapshot: snapshot, height: 44)
+            activeThreeButtonDeck(snapshot: snapshot, height: 48)
         }
         .padding(.bottom, 2)
     }
 
     private func farFieldSoloConsole(snapshot: AgentSessionSnapshot) -> some View {
         VStack(spacing: 10) {
-            // High-Contrast 2.5m-Readable Studio Subtitle Card (tapping interrupts TTS immediately!)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     phaseBadge(snapshot: snapshot)
                     if let heard = snapshot.latestHeardText, !heard.isEmpty {
                         Text("你：\(heard)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(emerald.opacity(0.92))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(emerald)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
 
                 Text(resolvedSubtitleText(snapshot: snapshot))
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(3)
                     .minimumScaleFactor(0.78)
@@ -369,27 +338,32 @@ extension AgentStudioView {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color("AccentColor").opacity(0.55), lineWidth: 1.0)
-            )
-            .shadow(color: .black.opacity(0.60), radius: 10, y: 4)
+            .background(studioFrostedCardBackground(cornerRadius: 18))
             .onTapGesture {
-                // Prevent accidental palm touches on the back screen during Blind Rear 48MP mode
                 if !snapshot.isRearCameraBlindMode {
                     viewModel.triggerBargeInVoice()
                 }
             }
 
-            // ONLY 2 Big Bottom Buttons (>=52pt tall) for effortless far-field taps!
-            activeActionButtons(snapshot: snapshot, height: 54)
+            activeThreeButtonDeck(snapshot: snapshot, height: 54)
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
-    private func activeActionButtons(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
-        HStack(spacing: 10) {
+    // MARK: - Active Shoot 3-Button Deck (`成片 N` | Hero `拍一张` | `收工 (N)` / `结束`)
+
+    private func activeThreeButtonDeck(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            // Left: Live Thumbnail Stack (`成片 N`) — ALWAYS pauses audio/mic before opening Summary!
+            Button {
+                Task { await viewModel.openSummarySafely() }
+            } label: {
+                latestThumbnailStackLabel(snapshot: snapshot, height: height)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看已拍成片，当前 \(snapshot.capturedCount) 张")
+
+            // Center (Hero): Deterministic Instant Shutter `拍一张` (or Reconnect / Resume when paused)
             if snapshot.phase == .paused {
                 let isDropped = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected
                 Button {
@@ -400,6 +374,7 @@ extension AgentStudioView {
                             .font(.subheadline.weight(.bold))
                         Text(isDropped ? "重新连接" : "继续拍摄")
                             .font(.subheadline.weight(.heavy))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity)
@@ -410,82 +385,103 @@ extension AgentStudioView {
                             startPoint: .leading,
                             endPoint: .trailing
                         ),
-                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else if viewModel.isUsingQwenRealtime {
-                Button {
-                    Task { await viewModel.sendReadyAndShoot() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.bold))
-                        Text("好了 · 拍！")
-                            .font(.subheadline.weight(.heavy))
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: height)
-                    .background(
-                        LinearGradient(
-                            colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             } else {
                 Button {
-                    viewModel.triggerBargeInVoice()
+                    Task { await viewModel.triggerHeroCapture() }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: viewModel.isListeningForBargeIn ? "waveform" : "mic.fill")
+                        Image(systemName: "camera.shutter.button.fill")
                             .font(.subheadline.weight(.bold))
-                        Text(viewModel.isListeningForBargeIn ? "正在听…" : "插话 / 喊停")
-                            .font(.subheadline.weight(.bold))
+                        Text("拍一张")
+                            .font(.subheadline.weight(.heavy))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: height)
                     .background(
-                        viewModel.isListeningForBargeIn ? emerald : Color("AccentColor"),
-                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        LinearGradient(
+                            colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
+                    .shadow(color: .black.opacity(0.42), radius: 8, y: 3)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(snapshot.phase == .capturing)
+                .accessibilityLabel("立即拍一张")
             }
 
+            // Right: Dedicated 1-Tap `收工 (N)` (stops audio & opens Summary) OR `结束` (when 0 shots)
             Button {
-                viewModel.noteUserInteraction()
-                viewModel.isSummaryPresented = true
+                Task { await viewModel.wrapUpAndOpenSummary() }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "photo.stack")
-                        .font(.subheadline.weight(.semibold))
-                    Text("成片 (\(snapshot.capturedCount))")
+                HStack(spacing: 4) {
+                    Image(systemName: snapshot.capturedCount > 0 ? "checkmark.circle.fill" : "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                    Text(snapshot.capturedCount > 0 ? "收工" : "结束")
                         .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: height)
-                .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .foregroundStyle(snapshot.capturedCount > 0 ? .black : .white)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 82, minHeight: height)
+                .background(
+                    snapshot.capturedCount > 0 ? AnyShapeStyle(emerald) : AnyShapeStyle(Color.black.opacity(0.82)),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(snapshot.capturedCount > 0 ? 0.0 : 0.20), lineWidth: 0.7)
                 )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(snapshot.capturedCount > 0 ? "结束本次拍摄并选片" : "结束拍摄")
         }
     }
 
-    // MARK: - Sub-Components & Banners
+    private func latestThumbnailStackLabel(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            ZStack {
+                if let data = snapshot.capturedShots.last?.thumbnailData,
+                   let img = UIImage(data: data) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color.white.opacity(0.12)
+                    Image(systemName: "photo.stack")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+            }
+            .frame(width: 34, height: 34)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+            )
+
+            Text("\(snapshot.capturedCount)")
+                .font(.subheadline.monospacedDigit().weight(.bold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 11)
+        .frame(minWidth: 78, minHeight: height)
+        .background(studioFrostedCardBackground(cornerRadius: 16))
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - Ambient Status Badge & Bright-Room High-Contrast Frosted Surfaces
 
     private func phaseBadge(snapshot: AgentSessionSnapshot) -> some View {
         let isDisconnected = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected && snapshot.phase == .paused
@@ -504,17 +500,17 @@ extension AgentStudioView {
             if viewModel.isUsingQwenRealtime {
                 switch snapshot.phase {
                 case .thinking:
-                    return snapshot.latestSubtitle.contains("连接") ? "连接中…" : "正在看画面想方案…"
+                    return snapshot.latestSubtitle.contains("连接") ? "正在连接…" : "正在构思下一张…"
                 case .scanning:
-                    return "正在看光线和环境…"
+                    return "正在看光线构图…"
                 case .movingCamera:
-                    return "正在帮你调镜头…"
+                    return "正在调镜头和胶片…"
                 case .capturing:
-                    return "咔嚓！抓拍中…"
+                    return "咔嚓！抓拍中"
                 case .speaking:
-                    return "摄影师正在说"
+                    return "扶光正在说"
                 case .listening:
-                    return viewModel.isMicMuted ? "麦已静音，可点「好了 · 拍」" : "随时说话，或点「好了 · 拍」"
+                    return viewModel.isMicMuted ? "麦已静音 · 可点「拍一张」" : "直接说话，或点「拍一张」"
                 case .paused:
                     return "已暂停"
                 default:
@@ -543,57 +539,52 @@ extension AgentStudioView {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3.5)
-        .background(tint.opacity(0.16), in: Capsule())
+        .background(tint.opacity(0.18), in: Capsule())
     }
 
     private func resolvedSubtitleText(snapshot: AgentSessionSnapshot) -> String {
         let sub = snapshot.latestSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if snapshot.phase == .capturing && sub.isEmpty {
-            return "咔嚓！正在帮你看成片…"
+            return "咔嚓！正在审片…"
         }
         if !sub.isEmpty { return sub }
         switch snapshot.phase {
-        case .scanning: return "别慌，我看看这边的光线和背景…"
-        case .movingCamera: return "正在帮你把镜头角度调到位…"
-        case .capturing: return "咔嚓！正在帮你看成片…"
-        case .listening: return "我在听，直接说话或点「好了 · 拍！」…"
-        case .paused: return "已暂停，随时点上方按钮接着拍。"
-        default: return "交给我，正在看画面安排第一张…"
+        case .scanning: return "正在看光线和背景…"
+        case .movingCamera: return "正在调好镜头和胶片…"
+        case .capturing: return "咔嚓！正在审片…"
+        case .listening: return "直接说话，或点下方「拍一张」"
+        case .paused: return "已暂停，随时点继续接着拍。"
+        default: return "交给我，正在看画面准备第一张…"
         }
     }
 
-    private func lensPreferenceButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(isSelected ? .black : .white.opacity(0.84))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(isSelected ? Color("AccentColor") : .clear, in: Capsule())
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
+    internal var studioFrostedCapsuleBackground: some View {
+        ZStack {
+            Capsule().fill(.ultraThinMaterial)
+            Capsule().fill(Color.black.opacity(0.74))
         }
-        .buttonStyle(.plain)
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.38), radius: 6, y: 2)
     }
 
-    private func quickStartChip(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color("AccentColor"))
-                Text(title)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(.black.opacity(0.74), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.45), lineWidth: 0.85))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+    internal var studioFrostedCircleBackground: some View {
+        ZStack {
+            Circle().fill(.ultraThinMaterial)
+            Circle().fill(Color.black.opacity(0.74))
         }
-        .buttonStyle(.plain)
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.38), radius: 6, y: 2)
     }
 
+    internal func studioFrostedCardBackground(cornerRadius: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.black.opacity(0.78))
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
+    }
 }

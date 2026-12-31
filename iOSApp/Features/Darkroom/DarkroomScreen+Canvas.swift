@@ -62,7 +62,7 @@ extension DarkroomScreen {
                                     Image(systemName: "arrow.uturn.backward")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(viewModel.recipeHistory.isEmpty ? .white.opacity(0.32) : .white)
-                                        .frame(width: 40, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -71,7 +71,7 @@ extension DarkroomScreen {
 
                                 Rectangle()
                                     .fill(.white.opacity(0.18))
-                                    .frame(width: 0.8, height: 14)
+                                    .frame(width: 0.8, height: 16)
 
                                 Button {
                                     redoRecipe()
@@ -79,7 +79,7 @@ extension DarkroomScreen {
                                     Image(systemName: "arrow.uturn.forward")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(viewModel.redoHistory.isEmpty ? .white.opacity(0.32) : .white)
-                                        .frame(width: 40, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -129,7 +129,7 @@ extension DarkroomScreen {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
-                    if showMissingKeyPrompt && !settings.hasAPIKey {
+                    if showMissingKeyPrompt && !settings.hasConfiguredAIKey {
                         HStack(spacing: 8) {
                             Image(systemName: "sparkles")
                                 .font(.caption.weight(.bold))
@@ -175,9 +175,9 @@ extension DarkroomScreen {
                                 self.viewModel.errorBanner = nil
                             } label: {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(.white.opacity(0.85))
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

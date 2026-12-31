@@ -100,7 +100,7 @@ extension ViewfinderScreen {
         flashCinemaWhisper(label)
     }
     internal func enterSubjectSelectionMode() {
-        if !settings.hasAPIKey {
+        if !settings.hasConfiguredAIKey {
             presentMissingKeyBanner()
             return
         }
@@ -211,7 +211,7 @@ extension ViewfinderScreen {
         selectedSubject: UserSubjectSelection? = nil,
         silentOnMissingKey: Bool = false
     ) async {
-        if !settings.hasAPIKey {
+        if !settings.hasConfiguredAIKey {
             if !silentOnMissingKey {
                 presentMissingKeyBanner()
             }
@@ -514,7 +514,7 @@ extension ViewfinderScreen {
     /// - ONLY turns green `拍！` when DeepSeek JUST inspected the fresh frame AND
     ///   `GuidanceStateMachine.shouldAcceptVerificationPass(decision:)` returns `true` (`defects.isEmpty && isAligned == true`).
     internal func triggerVisualVerification() {
-        guard settings.hasAPIKey,
+        guard settings.hasConfiguredAIKey,
               cameraEngine.isSessionRunning,
               viewModel.activeCover == nil,
               !hasAnyModalSheet,

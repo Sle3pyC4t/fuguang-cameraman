@@ -25,8 +25,15 @@ public actor QwenRealtimeSessionController {
     internal let bridge: any AgentHardwareBridge
     private let transportFactory: @Sendable () -> any QwenRealtimeTransport
     internal var callbacks: QwenRealtimeCallbacks
+    internal let visionCritic: any QwenVisionCriticProtocol
     internal let silentCheckInDelaySeconds: Double
     internal let thinkingWatchdogSeconds: Double
+
+    internal var activeConfiguration: QwenRealtimeConfiguration?
+    internal var activeAPIKey: String?
+    internal var hasConfiguredLookInSession: Bool = false
+    internal var lastCriticIssues: [String] = []
+    internal var lastVerbalFallbackResponseID: String?
 
     internal var transport: (any QwenRealtimeTransport)?
     private var receiveTask: Task<Void, Never>?
@@ -45,6 +52,7 @@ public actor QwenRealtimeSessionController {
 
     internal var connectionActive: Bool = false
     internal var hasSentInitialAudio: Bool = false
+    internal var hasSentAudioSinceLastCommit: Bool = false
     private var loggedWaitingForAudio: Bool = false
 
     internal var activeResponseID: String?
@@ -54,6 +62,7 @@ public actor QwenRealtimeSessionController {
     internal var responseHadAssistantSpeech: Bool = false
     internal var consecutiveSilentCheckIns: Int = 0
     internal var currentTranscriptBuffer: String = ""
+    internal var currentResponseFinalTranscript: String = ""
     internal var currentResponseAudioChunks: Int = 0
     internal var currentResponseAudioBytes: Int = 0
 
@@ -73,11 +82,13 @@ public actor QwenRealtimeSessionController {
         transportFactory: @escaping @Sendable () -> any QwenRealtimeTransport = { URLSessionQwenRealtimeTransport() },
         callbacks: QwenRealtimeCallbacks = QwenRealtimeCallbacks(),
         silentCheckInDelaySeconds: Double = 3.5,
-        thinkingWatchdogSeconds: Double = 10.0
+        thinkingWatchdogSeconds: Double = 10.0,
+        visionCritic: any QwenVisionCriticProtocol = QwenVisionCriticClient()
     ) {
         self.bridge = bridge
         self.transportFactory = transportFactory
         self.callbacks = callbacks
+        self.visionCritic = visionCritic
         self.silentCheckInDelaySeconds = max(0.05, silentCheckInDelaySeconds)
         self.thinkingWatchdogSeconds = max(0.1, thinkingWatchdogSeconds)
     }
@@ -92,107 +103,27 @@ public actor QwenRealtimeSessionController {
         self.callbacks = newCallbacks
     }
 
-    // MARK: - One-Tap Connection Test (Settings)
-
-    /// Verifies Bailian credentials, workspace domain, and full `session.created -> session.update -> session.updated` handshake.
-    public static func testConnection(
-        configuration: QwenRealtimeConfiguration,
-        apiKey: String,
-        timeoutSeconds: Double = 8.0,
-        transportFactory: @escaping @Sendable () -> any QwenRealtimeTransport = { URLSessionQwenRealtimeTransport() }
-    ) async throws -> String {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw QwenRealtimeError.missingAPIKey
-        }
-        let url = try configuration.resolveWebSocketURL()
-        let clampedTimeout = min(max(timeoutSeconds, 1.0), 30.0)
-        let host = url.host ?? "custom"
-        let transport = transportFactory()
-
-        FuguangLog.info("Testing Qwen-Omni realtime connection (\(host), model: \(configuration.model))", category: .network)
-
-        let didTimeout = OSAllocatedUnfairLock(initialState: false)
-        do {
-            let result = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask {
-                    try await transport.connect(url: url, headers: ["Authorization": "Bearer \(trimmedKey)"])
-                    try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: false)
-                    let probe = QwenRealtimeClientEvent.sessionUpdate(
-                        instructions: "你是扶光实时摄影师，连接校验中。",
-                        voice: configuration.voice,
-                        tools: AgentPromptBuilder.realtimeToolDefinitions,
-                        modalities: ["text", "audio"],
-                        enableSemanticVAD: false,
-                        interruptResponse: true
-                    )
-                    try await transport.send(text: probe)
-                    try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: true)
-                    return "已连通通义实时服务（\(configuration.model)）"
-                }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: UInt64(clampedTimeout * 1_000_000_000))
-                    didTimeout.withLock { $0 = true }
-                    await transport.close(code: .goingAway, reason: "timeout")
-                    throw QwenRealtimeError.connectionTimeout
-                }
-                guard let first = try await group.next() else { throw QwenRealtimeError.connectionTimeout }
-                group.cancelAll()
-                return first
+    /// Syncs persisted Apple Photos `phAssetLocalID`s and quick-look recipes back into the authoritative snapshot
+    /// so subsequent `继续补拍` sessions never duplicate saved Photos assets or drop user look edits (`VETO-3`).
+    public func markShotsSaved(
+        savedIDs: [String: String],
+        updatedRecipes: [String: ColorRecipe] = [:]
+    ) async {
+        var didChange = false
+        for idx in snapshot.capturedShots.indices {
+            let sid = snapshot.capturedShots[idx].shotID
+            if let assetID = savedIDs[sid], !assetID.isEmpty {
+                snapshot.capturedShots[idx].phAssetLocalID = assetID
+                didChange = true
             }
-
-            await transport.close(code: .normalClosure, reason: "test_complete")
-            FuguangLog.info("Qwen-Omni connection test succeeded (\(host))", category: .network)
-            return result
-        } catch {
-            await transport.close(code: .normalClosure, reason: "test_failed")
-            let mapped: QwenRealtimeError
-            if didTimeout.withLock({ $0 }) || error is CancellationError { mapped = .connectionTimeout }
-            else if let qwenErr = error as? QwenRealtimeError { mapped = qwenErr }
-            else { mapped = .transportClosed(reason: error.localizedDescription) }
-            FuguangLog.warning("Qwen-Omni connection test failed (\(host))", error: mapped, category: .network)
-            throw mapped
-        }
-    }
-
-    private static func awaitHandshakeEvent(
-        on transport: any QwenRealtimeTransport,
-        timeoutSeconds: Double,
-        expectUpdated: Bool
-    ) async throws {
-        let didTimeout = OSAllocatedUnfairLock(initialState: false)
-        do {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask { try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: expectUpdated) }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: UInt64(max(timeoutSeconds, 0.5) * 1_000_000_000))
-                    didTimeout.withLock { $0 = true }
-                    await transport.close(code: .goingAway, reason: "timeout")
-                    throw QwenRealtimeError.connectionTimeout
-                }
-                guard let _ = try await group.next() else { throw QwenRealtimeError.connectionTimeout }
-                group.cancelAll()
-            }
-        } catch {
-            if didTimeout.withLock({ $0 }) { throw QwenRealtimeError.connectionTimeout }
-            throw error
-        }
-    }
-
-    private static func awaitNextHandshakeEvent(
-        on transport: any QwenRealtimeTransport,
-        expectUpdated: Bool
-    ) async throws {
-        while !Task.isCancelled {
-            let raw = try await transport.receive()
-            switch QwenRealtimeServerEvent.decode(from: raw) {
-            case .sessionCreated where !expectUpdated: return
-            case .sessionUpdated where expectUpdated: return
-            case .error(let code, let message): throw QwenRealtimeError.serverError(code: code, message: message)
-            default: continue
+            if let recipe = updatedRecipes[sid] {
+                snapshot.capturedShots[idx].recipe = recipe
+                didChange = true
             }
         }
-        throw CancellationError()
+        if didChange {
+            await publishSnapshot()
+        }
     }
 
     // MARK: - Session Lifecycle
@@ -223,6 +154,9 @@ public actor QwenRealtimeSessionController {
         let trimmedGoal = initialGoal?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         resetTransientTurnState()
+        activeConfiguration = configuration
+        activeAPIKey = trimmedKey
+        hasConfiguredLookInSession = preserveSessionState && snapshot.activeLookLabel != nil
         lastCapturedShotID = preservedLastShotID
 
         snapshot = AgentSessionSnapshot(
@@ -235,9 +169,38 @@ public actor QwenRealtimeSessionController {
             latestSubtitle: preserveSessionState ? "正在重新连接摄影师…" : "正在连接摄影师…",
             latestHeardText: (trimmedGoal?.isEmpty == false) ? trimmedGoal : nil,
             capturedShots: preservedShots,
-            topShotIDs: preservedTopIDs
+            topShotIDs: preservedTopIDs,
+            activeLookLabel: preserveSessionState ? snapshot.activeLookLabel : nil
         )
         await publishSnapshot()
+
+        // Apply a tasteful commercial film baseline silently so AI Photographer never outputs flat raw snapshots;
+        // emit the single winning look toast once after parallel opening diagnosis resolves (zero back-to-back toasts).
+        if !preserveSessionState {
+            await applyBaselineCommercialLookIfNeeded(telemetry: telemetry, emitToast: false)
+        }
+
+        // Capture Turn-1 frame BEFORE connecting so Vision Critic runs in parallel with WebSocket handshake (hard 3.0s cap!).
+        let initialObservation = try? await bridge.observeScene(highRes: false)
+        let criticRef = self.visionCritic
+        let isFrontAtStart = !ctx.isRearCamera
+        let parallelDiagnosisTask: Task<OpeningSceneDiagnosis?, Never>? = {
+            guard let obs = initialObservation, !obs.jpegData.isEmpty else { return nil }
+            return Task {
+                await Self.runBoundedOpeningDiagnosis(
+                    critic: criticRef,
+                    jpegData: obs.jpegData,
+                    telemetry: obs.telemetry,
+                    capabilities: capabilities,
+                    isFrontCamera: isFrontAtStart,
+                    role: ctx.role,
+                    policy: ctx.policy,
+                    configuration: configuration,
+                    apiKey: trimmedKey,
+                    budgetSeconds: 3.0
+                )
+            }
+        }()
 
         let activeTransport = transportFactory()
         self.transport = activeTransport
@@ -266,25 +229,43 @@ public actor QwenRealtimeSessionController {
             try await activeTransport.send(text: sessionPayload)
             try await Self.awaitHandshakeEvent(on: activeTransport, timeoutSeconds: 6.0, expectUpdated: true)
 
-            if let initialObservation = try? await bridge.observeScene(highRes: false),
-               !initialObservation.jpegData.isEmpty,
-               let initialImagePayload = encodeBoundedImageEvent(jpegData: initialObservation.jpegData) {
-                await ensureInitialAudioSentIfNeeded(transport: activeTransport)
+            var openingDiagnosisNote: String?
+            var didEmitOpeningLookToast = false
+            if let obs = initialObservation,
+               !obs.jpegData.isEmpty,
+               let initialImagePayload = encodeBoundedImageEvent(jpegData: obs.jpegData) {
+                await ensureAudioSentSinceLastCommit(transport: activeTransport)
                 try await activeTransport.send(text: initialImagePayload)
                 totalVideoFramesSent += 1
-                lastVideoFrameBytes = initialObservation.jpegData.count
+                lastVideoFrameBytes = obs.jpegData.count
                 FuguangLog.debug("Qwen-Omni seeded Turn 1 with initial live camera frame", category: .network)
+
+                if let diagnosis = await parallelDiagnosisTask?.value {
+                    let applied = await applyOpeningVisionDiagnosis(diagnosis, isFrontCamera: isFrontAtStart)
+                    openingDiagnosisNote = applied.note
+                    didEmitOpeningLookToast = applied.emittedToast
+                }
+            } else {
+                parallelDiagnosisTask?.cancel()
+            }
+            if !didEmitOpeningLookToast, !preserveSessionState, let lookLabel = snapshot.activeLookLabel {
+                snapshot.activeToolToast = "✨ 已调好：\(lookLabel)"
+                await publishSnapshot()
             }
 
-            let openingUserText = buildOpeningUserText(
+            var openingUserText = buildOpeningUserText(
                 trimmedGoal: trimmedGoal,
                 preserveSessionState: preserveSessionState,
                 shotCount: preservedShots.count,
                 planProgress: preservedPlan?.progressText
             )
+            if let openingDiagnosisNote {
+                openingUserText += "\n\n\(openingDiagnosisNote)"
+            }
             try await activeTransport.send(text: QwenRealtimeClientEvent.conversationUserTextCreate(text: openingUserText))
             try await activeTransport.send(text: QwenRealtimeClientEvent.responseCreate())
         } catch {
+            parallelDiagnosisTask?.cancel()
             await teardownCurrentTransport(notifyDisconnected: false)
             let friendly = (error as? LocalizedError)?.errorDescription ?? "连接通义实时服务失败，请稍后重试。"
             snapshot.phase = .error(friendly)
@@ -317,6 +298,7 @@ public actor QwenRealtimeSessionController {
         do {
             try await transport.send(text: payload)
             totalAudioChunksSent += 1
+            hasSentAudioSinceLastCommit = true
             if !hasSentInitialAudio {
                 hasSentInitialAudio = true
                 FuguangLog.debug("Qwen-Omni initial audio chunk sent; video frames unlocked", category: .network)
@@ -329,7 +311,8 @@ public actor QwenRealtimeSessionController {
     }
 
     /// Uploads a live camera JPEG frame (`input_image_buffer.append`).
-    /// Strictly enforces Bailian's audio-before-image rule and `<= 256_000` Base64-byte ceiling.
+    /// Strictly enforces Bailian's audio-before-image rule (including after `input_audio_buffer.committed`)
+    /// and the `<= 256_000` Base64-byte ceiling.
     @discardableResult
     public func sendVideoFrameJPEG(_ jpegData: Data) async -> Bool {
         guard connectionActive, !isPaused, !jpegData.isEmpty, let transport else { return false }
@@ -341,6 +324,7 @@ public actor QwenRealtimeSessionController {
             return false
         }
         guard let payload = encodeBoundedImageEvent(jpegData: jpegData) else { return false }
+        await ensureAudioSentSinceLastCommit(transport: transport)
         do {
             try await transport.send(text: payload)
             totalVideoFramesSent += 1
@@ -534,7 +518,10 @@ public actor QwenRealtimeSessionController {
 
     private func resetTransientTurnState() {
         hasSentInitialAudio = false
+        hasSentAudioSinceLastCommit = false
         loggedWaitingForAudio = false
+        lastCriticIssues.removeAll()
+        lastVerbalFallbackResponseID = nil
         isPaused = false
         isCapturingShutter = false
         activeResponseID = nil
@@ -544,6 +531,7 @@ public actor QwenRealtimeSessionController {
         responseHadAssistantSpeech = false
         consecutiveSilentCheckIns = 0
         currentTranscriptBuffer = ""
+        currentResponseFinalTranscript = ""
         currentResponseAudioChunks = 0
         currentResponseAudioBytes = 0
         pendingCallNames.removeAll()
@@ -632,12 +620,18 @@ public actor QwenRealtimeSessionController {
         }
     }
 
-    internal func ensureInitialAudioSentIfNeeded(transport activeTransport: any QwenRealtimeTransport) async {
-        guard !hasSentInitialAudio else { return }
+    /// Ensures Bailian always sees at least one `input_audio_buffer.append` since the last commit before any image.
+    internal func ensureAudioSentSinceLastCommit(transport activeTransport: any QwenRealtimeTransport) async {
+        guard !hasSentAudioSinceLastCommit else { return }
         let silent10msPCM16 = Data(repeating: 0, count: 320)
         if (try? await activeTransport.send(text: QwenRealtimeClientEvent.inputAudioAppend(pcm16Data: silent10msPCM16))) != nil {
             hasSentInitialAudio = true
+            hasSentAudioSinceLastCommit = true
         }
+    }
+
+    internal func ensureInitialAudioSentIfNeeded(transport activeTransport: any QwenRealtimeTransport) async {
+        await ensureAudioSentSinceLastCommit(transport: activeTransport)
     }
 
     internal func encodeBoundedImageEvent(jpegData: Data) -> String? {
@@ -667,6 +661,7 @@ public actor QwenRealtimeSessionController {
         let wasConnected = connectionActive
         connectionActive = false
         hasSentInitialAudio = false
+        hasSentAudioSinceLastCommit = false
         activeResponseID = nil
         isRemoteAudioPlaying = false
         hasRunningToolBatch = false

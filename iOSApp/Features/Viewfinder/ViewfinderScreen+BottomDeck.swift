@@ -80,7 +80,13 @@ extension ViewfinderScreen {
             .padding(.horizontal, 24)
             .padding(.bottom, 6)
         }
-        .background(Color.black)
+        .background(
+            LinearGradient(
+                colors: [Color.black.opacity(0.42), Color.black.opacity(0.84)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     /// Apple-Camera-style compact bottom mode switcher (`自由拍 | AI 摄影师`, 28pt tall, zero top-bar overflow!).

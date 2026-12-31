@@ -203,6 +203,7 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
     case sessionUpdated(sessionID: String?)
     case speechStarted(itemID: String?)
     case speechStopped(itemID: String?)
+    case inputAudioBufferCommitted(itemID: String?)
     case inputAudioTranscriptionCompleted(itemID: String?, transcript: String)
     case inputAudioTranscriptionFailed(itemID: String?, errorMessage: String?)
     case responseCreated(responseID: String?)
@@ -253,6 +254,9 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
 
         case "input_audio_buffer.speech_stopped":
             return .speechStopped(itemID: itemID)
+
+        case "input_audio_buffer.committed":
+            return .inputAudioBufferCommitted(itemID: itemID)
 
         case "conversation.item.input_audio_transcription.completed":
             let transcript = object["transcript"]?.stringValue ?? ""

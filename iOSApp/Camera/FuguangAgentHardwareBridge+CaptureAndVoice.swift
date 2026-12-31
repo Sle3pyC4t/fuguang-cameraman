@@ -246,21 +246,15 @@ extension FuguangAgentHardwareBridge {
             _ = await cameraEngine.setRearTorchLevel(savedTorchLevel)
         }
 
-        // 4. Persist winner to Photos library (non-fatal if unauthorized so Agent can still inspect).
-        let exportResult: PhotoExportResult?
-        do {
-            exportResult = try await photoExporter.saveCapturedPhoto(winningPhoto)
-        } catch {
-            FuguangLog.warning("Agent shot PhotoKit save failed; continuing with inspection", error: error, category: .storage)
-            exportResult = nil
-        }
+        // 4. Cache full-resolution bytes to per-session temp storage (VETO-3: NEVER pollute Apple Photos
+        //    with unvetted/rejected shots; winners are saved cleanly when user taps 保存精选到相册!).
+        await cacheSessionPhotoToTemp(winningPhoto)
 
-        // 5. Render ONE upright graded 1024px CGImage off MainActor, then derive both:
-        //    - 1024px inspectionJPEG (transient, sent once to DeepSeek)
-        //    - <=240px lightweight thumbnailData (~10 KB, safe for @Published AgentSessionSnapshot)
-        let (inspectionJPEG, thumbnailData) = try await encodeInspectionAndThumbnail(for: winningPhoto)
+        // 5. Render crisp 960px graded hero preview + 960px ungraded original (for 按住看原图)
+        //    + 1024px inspection JPEG for qwen3.8-max Vision Critic entirely off MainActor.
+        let (inspectionJPEG, heroGradedJPEG, heroOriginalJPEG) = try await encodeInspectionAndHeroPreviews(for: winningPhoto)
 
-        // Immediately release heavy 48MP RAW/HEIF bytes from CameraEngine after PhotoKit persistence.
+        // Immediately release heavy 48MP RAW/HEIF bytes from CameraEngine after temp caching.
         cameraEngine.releaseRawDataForLastCapturedPhoto()
 
         // Ensure uplink shutter gate covers at least 250ms past physical shutter release.
@@ -274,14 +268,14 @@ extension FuguangAgentHardwareBridge {
         let shot = CapturedAgentShot(
             shotID: winningPhoto.id.uuidString,
             planShotID: planShotID,
-            phAssetLocalID: exportResult?.phAssetLocalID,
+            phAssetLocalID: nil,
             capturedAt: winningPhoto.capturedAt,
             recipe: winningPhoto.appliedRecipe,
             verdictPassed: nil,
             verdictReason: nil,
-            thumbnailData: thumbnailData
+            thumbnailData: heroGradedJPEG,
+            originalUnfilteredData: heroOriginalJPEG
         )
-        onPhotoPersisted?(shot)
 
         return AgentCaptureOutcome(shot: shot, inspectionJPEG: inspectionJPEG)
     }
@@ -422,10 +416,11 @@ extension FuguangAgentHardwareBridge {
 
     // MARK: - Private Encoding, Candid Frame Selection & Helpers
 
-    private func encodeInspectionAndThumbnail(for photo: CapturedPhoto) async throws -> (Data, Data?) {
+    private func encodeInspectionAndHeroPreviews(for photo: CapturedPhoto) async throws -> (Data, Data?, Data?) {
         // Render upright graded 1024px CGImage on PhotoExportActor (safe for 48MP ProRAW).
+        let needsGrading = !photo.appliedRecipe.isIdentity || photo.virtualApertureBlurRadius > 0.05
         let gradedCG: CGImage?
-        if !photo.imageData.isEmpty {
+        if !photo.imageData.isEmpty && needsGrading {
             do {
                 gradedCG = try await photoExporter.renderPreviewCGImage(
                     imageData: photo.imageData,
@@ -444,26 +439,37 @@ extension FuguangAgentHardwareBridge {
             gradedCG = photo.previewCGImage
         }
 
-        let fallbackCG = photo.previewCGImage
-        let fallbackData = photo.imageData
-        let targetCG = gradedCG ?? fallbackCG
+        let rawPreviewCG = photo.previewCGImage
+        let rawBytes = photo.imageData
+        let targetGradedCG = gradedCG ?? rawPreviewCG
 
         return try await Task.detached(priority: .userInitiated) {
             try autoreleasepool {
                 let inspection: EncodedImageResult
-                let thumbnail: Data?
+                let heroGraded: Data?
 
-                if let cgImage = targetCG {
+                if let cgImage = targetGradedCG {
                     inspection = try ImageEncoder.encode(cgImage: cgImage, preset: .darkroom)
-                    thumbnail = (try? ImageEncoder.encode(cgImage: cgImage, maxEdge: 240, jpegQuality: 0.65))?.jpegData
-                } else if !fallbackData.isEmpty {
-                    inspection = try ImageEncoder.encode(imageData: fallbackData, preset: .darkroom)
-                    thumbnail = (try? ImageEncoder.encode(imageData: fallbackData, maxEdge: 240, jpegQuality: 0.65))?.jpegData
+                    heroGraded = (try? ImageEncoder.encode(cgImage: cgImage, maxEdge: 960, jpegQuality: 0.78))?.jpegData
+                } else if !rawBytes.isEmpty {
+                    inspection = try ImageEncoder.encode(imageData: rawBytes, preset: .darkroom)
+                    heroGraded = (try? ImageEncoder.encode(imageData: rawBytes, maxEdge: 960, jpegQuality: 0.78))?.jpegData
                 } else {
                     throw CameraEngineError.previewFrameUnavailable
                 }
 
-                return (inspection.jpegData, thumbnail)
+                let heroOriginal: Data?
+                if !needsGrading {
+                    heroOriginal = heroGraded
+                } else if let rawCG = rawPreviewCG {
+                    heroOriginal = (try? ImageEncoder.encode(cgImage: rawCG, maxEdge: 960, jpegQuality: 0.74))?.jpegData
+                } else if !rawBytes.isEmpty {
+                    heroOriginal = (try? ImageEncoder.encode(imageData: rawBytes, maxEdge: 960, jpegQuality: 0.74))?.jpegData
+                } else {
+                    heroOriginal = heroGraded
+                }
+
+                return (inspection.jpegData, heroGraded, heroOriginal)
             }
         }.value
     }

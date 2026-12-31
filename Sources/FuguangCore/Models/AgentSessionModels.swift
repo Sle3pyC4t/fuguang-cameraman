@@ -124,6 +124,10 @@ public struct AgentSessionSnapshot: Equatable, Sendable {
     public var turnCount: Int
     public var lastToolSummary: String?
     public var wrapSummary: String?
+    /// Short human-readable label of the active color look (e.g., "日系清透") for viewfinder HUD display.
+    public var activeLookLabel: String?
+    /// Transient non-blocking toast summarizing the latest autonomous camera or look adjustment.
+    public var activeToolToast: String?
 
     public init(
         phase: AgentSessionPhase = .idle,
@@ -144,7 +148,9 @@ public struct AgentSessionSnapshot: Equatable, Sendable {
         topShotIDs: [String] = [],
         turnCount: Int = 0,
         lastToolSummary: String? = nil,
-        wrapSummary: String? = nil
+        wrapSummary: String? = nil,
+        activeLookLabel: String? = nil,
+        activeToolToast: String? = nil
     ) {
         self.phase = phase
         self.actuatorMode = actuatorMode
@@ -165,6 +171,8 @@ public struct AgentSessionSnapshot: Equatable, Sendable {
         self.turnCount = turnCount
         self.lastToolSummary = lastToolSummary
         self.wrapSummary = wrapSummary
+        self.activeLookLabel = activeLookLabel
+        self.activeToolToast = activeToolToast
     }
 
     public static func idle(

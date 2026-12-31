@@ -130,10 +130,13 @@ public enum QwenRealtimeError: Error, LocalizedError, Equatable, Sendable {
 /// API keys are NEVER stored in this struct or embedded in the WebSocket URL (sent exclusively via `Authorization: Bearer`).
 public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable {
     public static let defaultModel = "qwen3.8-omni-flash-realtime"
+    public static let defaultVisionCriticModel = "qwen3.8-max"
+    public static let visionCriticFallbackModels: [String] = ["qwen3.8-max", "qwen3-vl-plus", "qwen-vl-max"]
     public static let defaultVoice = "Tina"
     public static let defaultVideoFrameIntervalSeconds: Double = 1.0
     public static let maxImageBase64Bytes = 256_000
     public static let realtimePath = "/api-ws/v1/realtime"
+    public static let compatibleChatCompletionsPath = "/compatible-mode/v1/chat/completions"
 
     public var workspaceID: String
     public var region: QwenRegion
@@ -141,6 +144,7 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
     public var model: String
     public var voice: String
     public var videoFrameIntervalSeconds: Double
+    public var visionCriticModel: String
 
     public init(
         workspaceID: String = "",
@@ -148,7 +152,8 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
         customWebSocketURLString: String = "",
         model: String = QwenRealtimeConfiguration.defaultModel,
         voice: String = QwenRealtimeConfiguration.defaultVoice,
-        videoFrameIntervalSeconds: Double = QwenRealtimeConfiguration.defaultVideoFrameIntervalSeconds
+        videoFrameIntervalSeconds: Double = QwenRealtimeConfiguration.defaultVideoFrameIntervalSeconds,
+        visionCriticModel: String = QwenRealtimeConfiguration.defaultVisionCriticModel
     ) {
         self.workspaceID = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.region = region
@@ -158,6 +163,30 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
         let trimmedVoice = voice.trimmingCharacters(in: .whitespacesAndNewlines)
         self.voice = trimmedVoice.isEmpty ? Self.defaultVoice : trimmedVoice
         self.videoFrameIntervalSeconds = clampFinite(videoFrameIntervalSeconds, to: 0.5...5.0, fallback: Self.defaultVideoFrameIntervalSeconds)
+        let trimmedVisionModel = visionCriticModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.visionCriticModel = trimmedVisionModel.isEmpty ? Self.defaultVisionCriticModel : trimmedVisionModel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let workspaceID = try container.decodeIfPresent(String.self, forKey: .workspaceID) ?? ""
+        let region = try container.decodeIfPresent(QwenRegion.self, forKey: .region) ?? .beijing
+        let customWebSocketURLString = try container.decodeIfPresent(String.self, forKey: .customWebSocketURLString) ?? ""
+        let model = try container.decodeIfPresent(String.self, forKey: .model) ?? Self.defaultModel
+        let voice = try container.decodeIfPresent(String.self, forKey: .voice) ?? Self.defaultVoice
+        let videoFrameIntervalSeconds = try container.decodeIfPresent(Double.self, forKey: .videoFrameIntervalSeconds)
+            ?? Self.defaultVideoFrameIntervalSeconds
+        let visionCriticModel = try container.decodeIfPresent(String.self, forKey: .visionCriticModel)
+            ?? Self.defaultVisionCriticModel
+        self.init(
+            workspaceID: workspaceID,
+            region: region,
+            customWebSocketURLString: customWebSocketURLString,
+            model: model,
+            voice: voice,
+            videoFrameIntervalSeconds: videoFrameIntervalSeconds,
+            visionCriticModel: visionCriticModel
+        )
     }
 
     public var isConfigured: Bool {
@@ -211,6 +240,55 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
         components.host = "\(trimmedWorkspace).\(hostSuffix)"
         components.path = Self.realtimePath
         components.queryItems = [URLQueryItem(name: "model", value: resolvedModel)]
+
+        guard let url = components.url else {
+            throw QwenRealtimeError.invalidWebSocketURL("\(trimmedWorkspace).\(hostSuffix)")
+        }
+        return url
+    }
+
+    /// Resolves the Bailian OpenAI-compatible HTTPS chat completions endpoint
+    /// (`https://{workspaceID}.{regionHost}/compatible-mode/v1/chat/completions`),
+    /// powering both `QwenVisionCriticClient` and single-key AI Darkroom without exposing credentials in the URL.
+    public func resolveCompatibleChatCompletionsURL() throws -> URL {
+        if region == .custom {
+            let trimmed = customWebSocketURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let parsed = URLComponents(string: trimmed) else {
+                throw QwenRealtimeError.invalidWebSocketURL(trimmed)
+            }
+            let scheme = (parsed.scheme ?? "").lowercased()
+            guard scheme == "wss" || scheme == "https" else {
+                throw QwenRealtimeError.insecureWebSocketScheme(scheme.isEmpty ? "(空)" : scheme)
+            }
+            guard let host = parsed.host, !host.isEmpty else {
+                throw QwenRealtimeError.invalidWebSocketURL(trimmed)
+            }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = host
+            components.port = parsed.port
+            components.path = Self.compatibleChatCompletionsPath
+            guard let url = components.url else {
+                throw QwenRealtimeError.invalidWebSocketURL(trimmed)
+            }
+            return url
+        }
+
+        let trimmedWorkspace = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedWorkspace.isEmpty else {
+            throw QwenRealtimeError.missingWorkspaceID
+        }
+        guard Self.isValidWorkspaceID(trimmedWorkspace) else {
+            throw QwenRealtimeError.invalidWorkspaceID(trimmedWorkspace)
+        }
+        guard let hostSuffix = region.hostSuffix else {
+            throw QwenRealtimeError.invalidWebSocketURL(trimmedWorkspace)
+        }
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "\(trimmedWorkspace).\(hostSuffix)"
+        components.path = Self.compatibleChatCompletionsPath
 
         guard let url = components.url else {
             throw QwenRealtimeError.invalidWebSocketURL("\(trimmedWorkspace).\(hostSuffix)")

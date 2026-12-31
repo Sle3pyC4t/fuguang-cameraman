@@ -80,16 +80,16 @@ extension DarkroomScreen {
                         VStack(spacing: 2) {
                             Image(systemName: "wand.and.stars")
                                 .font(.caption.weight(.bold))
-                            Text("微调")
-                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("说句话修")
+                                .font(.system(size: 10, weight: .semibold))
                         }
                         .foregroundStyle(.white.opacity(0.90))
-                        .frame(width: 52, height: 46)
+                        .frame(width: 58, height: 46)
                         .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("打开对话与语音微调")
+                    .accessibilityLabel("打开对话与语音修图")
 
                     if !viewModel.activeRecipe.isIdentity {
                         Button {

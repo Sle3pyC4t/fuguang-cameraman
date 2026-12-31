@@ -57,7 +57,7 @@ public struct FilmDNAExtractorSheet: View {
 
                 ScrollView {
                     VStack(spacing: 18) {
-                        if !settings.hasAPIKey {
+                        if !settings.hasConfiguredAIKey {
                             missingKeyCard
                         }
 
@@ -182,8 +182,8 @@ public struct FilmDNAExtractorSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!settings.hasAPIKey)
-            .opacity(settings.hasAPIKey ? 1.0 : 0.45)
+            .disabled(!settings.hasConfiguredAIKey)
+            .opacity(settings.hasConfiguredAIKey ? 1.0 : 0.45)
         }
     }
 
@@ -418,8 +418,8 @@ public struct FilmDNAExtractorSheet: View {
         let myGen = extractionGeneration
         pickedItem = nil
 
-        guard settings.hasAPIKey else {
-            errorMessage = "请先在设置中填写 DeepSeek AI 密钥。"
+        guard settings.hasConfiguredAIKey else {
+            errorMessage = "请先在设置中配置 AI 密钥。"
             return
         }
 

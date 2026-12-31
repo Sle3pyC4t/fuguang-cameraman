@@ -5,6 +5,8 @@ import SwiftUI
 
 extension AgentStudioViewModel {
 
+    // MARK: - Realtime Callbacks & Session Startup
+
     internal func configureRealtimeCallbacks() async {
         let callbacks = QwenRealtimeCallbacks(
             onAudioDelta: { [weak self] pcm24k in
@@ -127,21 +129,234 @@ extension AgentStudioViewModel {
         realtimeAudio.stop()
     }
 
+    // MARK: - Snapshot Synchronization, Black-Curtain Shutter Blink, Tool Toast & Polaroid Pop-In
+
+    internal func applyRuntimeSnapshot(_ updated: AgentSessionSnapshot) {
+        let oldPhase = previousPhase
+        let oldCount = previousCapturedCount
+        previousPhase = updated.phase
+        previousCapturedCount = updated.capturedCount
+        snapshot = updated
+
+        syncScreenSoftboxBrightness(mode: updated.studioLightMode, intensity: updated.studioLightIntensity)
+
+        if let toast = updated.activeToolToast?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !toast.isEmpty,
+           toast != lastDisplayedToolToast {
+            lastDisplayedToolToast = toast
+            presentLiveToolToast(toast)
+        }
+
+        if updated.capturedCount > oldCount && isStudioModeActive {
+            triggerAgentShutterFlash()
+            if let latest = updated.capturedShots.last {
+                presentPolaroidCapturePop(latest)
+            }
+        } else if let popped = recentCapturePopShot,
+                  let refreshed = updated.capturedShots.first(where: { $0.shotID == popped.shotID }),
+                  (refreshed.verdictReason != popped.verdictReason || refreshed.criticScore != popped.criticScore || refreshed.verdictPassed != popped.verdictPassed) {
+            // Live-update the Polaroid pop-in once Vision Critic verdict returns!
+            presentPolaroidCapturePop(refreshed)
+        }
+
+        if updated.phase == .capturing || updated.phase == .movingCamera {
+            if isPlanSheetExpanded {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isPlanSheetExpanded = false
+                }
+            }
+        }
+
+        if updated.phase == .finished && oldPhase != .finished && isStudioModeActive {
+            stopRealtimeMediaPumps()
+            restoreScreenBrightnessIfNeeded()
+            isBlindRearDimmed = false
+            isSummaryPresented = true
+        }
+
+        if activeSessionProvider == .qwenOmniRealtime {
+            if updated.phase.isError {
+                stopRealtimeMediaPumps()
+            } else if updated.phase == .paused && !isRealtimeConnected {
+                stopRealtimeMediaPumps()
+                hasPausedSessionToResume = true
+            }
+        }
+
+        if !updated.isRunning {
+            blindRearDimTask?.cancel()
+            isBlindRearDimmed = false
+        } else if !oldPhase.isRunning {
+            scheduleBlindRearDimTimerIfNeeded()
+        }
+    }
+
+    internal func refreshIdleHardwareContext() async {
+        let ctx = await bridge.currentShootingContext()
+        var next = snapshot
+        next.actuatorMode = ctx.actuator
+        next.shootingRole = ctx.role
+        next.environmentPolicy = ctx.policy
+        next.isRearCameraBlindMode = ctx.isRearCamera && (ctx.role == .soloGimbal || ctx.role == .soloPropped)
+        snapshot = next
+    }
+
+    internal func scheduleBlindRearDimTimerIfNeeded() {
+        blindRearDimTask?.cancel()
+        guard isStudioModeActive,
+              snapshot.isRunning,
+              snapshot.isRearCameraBlindMode else {
+            isBlindRearDimmed = false
+            return
+        }
+        blindRearDimTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.isStudioModeActive,
+                  self.snapshot.isRunning,
+                  self.snapshot.isRearCameraBlindMode else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                self.isBlindRearDimmed = true
+            }
+        }
+    }
+
+    /// Apple-Camera-style 90ms pure-black curtain shutter blink (100% legible over white walls AND dark rooms).
     internal func triggerAgentShutterFlash() {
         shutterFlashTask?.cancel()
         if settings.enableHaptics {
             FuguangHapticsEngine.shared.playShutterMechanicalRelease()
         }
-        shutterFlashOpacity = 0.65
-        withAnimation(.easeOut(duration: 0.18)) {
-            shutterFlashOpacity = 0.0
-        }
+        shutterFlashOpacity = 0.78
         shutterFlashTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            guard !Task.isCancelled else { return }
-            self?.shutterFlashOpacity = 0.0
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.11)) {
+                self.shutterFlashOpacity = 0.0
+            }
         }
     }
+
+    private func presentLiveToolToast(_ message: String) {
+        toolToastTask?.cancel()
+        if settings.enableHaptics {
+            FuguangHapticsEngine.shared.playFilmRollDetent()
+        }
+        withAnimation(.snappy(duration: 0.22)) {
+            visibleToolToast = message
+        }
+        toolToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.24)) {
+                if self.visibleToolToast == message {
+                    self.visibleToolToast = nil
+                }
+            }
+        }
+    }
+
+    private func presentPolaroidCapturePop(_ shot: CapturedAgentShot) {
+        capturePopTask?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+            recentCapturePopShot = shot
+        }
+        capturePopTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                if self.recentCapturePopShot?.shotID == shot.shotID {
+                    self.recentCapturePopShot = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Winner-Only Photos Save, Quick Film Look Preview & Full-Res Darkroom Input
+
+    public func saveSelectedShotsToPhotos(
+        _ shots: [CapturedAgentShot]
+    ) async -> (savedIDs: Set<String>, permissionDenied: Bool) {
+        let result = await bridge.saveSelectedShotsToPhotos(shots)
+        if !result.savedIDs.isEmpty {
+            var updatedRecipes: [String: ColorRecipe] = [:]
+            for shot in shots where result.savedIDs[shot.shotID] != nil {
+                updatedRecipes[shot.shotID] = shot.recipe
+            }
+            await realtimeController.markShotsSaved(
+                savedIDs: result.savedIDs,
+                updatedRecipes: updatedRecipes
+            )
+
+            var updated = snapshot
+            updated.capturedShots = updated.capturedShots.map { existing in
+                var copy = existing
+                if let savedID = result.savedIDs[existing.shotID] {
+                    copy.phAssetLocalID = savedID
+                }
+                if let recipe = updatedRecipes[existing.shotID] {
+                    copy.recipe = recipe
+                }
+                return copy
+            }
+            snapshot = updated
+        }
+        return (Set(result.savedIDs.keys), result.permissionDenied)
+    }
+
+    public func renderQuickLookJPEG(for shot: CapturedAgentShot, recipe: ColorRecipe) async -> Data? {
+        await bridge.renderQuickLookJPEG(for: shot, recipe: recipe, maxEdge: 960)
+    }
+
+    public func makeDarkroomInput(
+        for shot: CapturedAgentShot,
+        customRecipe: ColorRecipe? = nil,
+        autoLaunchContactSheet: Bool = false
+    ) async -> DarkroomSessionInput? {
+        let resolvedRecipe = customRecipe ?? shot.recipe
+
+        if let fullRes = await bridge.loadFullResolutionData(for: shot), !fullRes.data.isEmpty {
+            return DarkroomSessionInput(
+                phAssetLocalID: shot.phAssetLocalID,
+                imageData: fullRes.data,
+                isRAW: fullRes.isRAW,
+                isProRAW: fullRes.isRAW,
+                initialRecipe: resolvedRecipe,
+                autoLaunchContactSheet: autoLaunchContactSheet
+            )
+        }
+
+        if let localID = shot.phAssetLocalID, !localID.isEmpty {
+            if let loaded = try? await photoExporter.loadAssetForDarkroom(localIdentifier: localID) {
+                let existing = persistenceStore.fetchProject(phAssetLocalID: localID)
+                var input = DarkroomSessionInput.fromLoadedAsset(loaded, existingProject: existing)
+                let recipe = (customRecipe != nil) ? resolvedRecipe : (input.initialRecipe.isIdentity ? resolvedRecipe : input.initialRecipe)
+                input = DarkroomSessionInput(
+                    phAssetLocalID: loaded.phAssetLocalID,
+                    imageData: loaded.imageData,
+                    isRAW: loaded.isRAW,
+                    isProRAW: loaded.isRAW,
+                    initialRecipe: recipe,
+                    autoLaunchContactSheet: autoLaunchContactSheet
+                )
+                return input
+            }
+        }
+
+        if let data = shot.thumbnailData, !data.isEmpty {
+            return DarkroomSessionInput(
+                phAssetLocalID: shot.phAssetLocalID,
+                imageData: data,
+                isRAW: false,
+                isProRAW: false,
+                initialRecipe: resolvedRecipe,
+                autoLaunchContactSheet: autoLaunchContactSheet
+            )
+        }
+        return nil
+    }
+
+    // MARK: - Front Screen Softbox Brightness Control
 
     internal var activeWindowScreen: UIScreen? {
         UIApplication.shared.connectedScenes
@@ -169,5 +384,4 @@ extension AgentStudioViewModel {
         savedScreenBrightness = nil
         activeWindowScreen?.brightness = original
     }
-
 }

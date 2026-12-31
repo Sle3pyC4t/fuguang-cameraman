@@ -1,9 +1,10 @@
 import FuguangCore
 import SwiftUI
 
-/// Top section in `SettingsView` configuring the AI Cameraman brain backend:
-/// Alibaba Cloud Bailian `qwen3.8-omni-flash-realtime` (default full-duplex audio+video+tools)
-/// or DeepSeek V4.1 Flash fallback, with 1-tap live WebSocket connection test.
+/// Consumer-grade primary AI setup section in `SettingsView` (`VETO-7`):
+/// - Single clean key setup powering AI Photographer, `一拍三境`, AI Darkroom, and Director.
+/// - Friendly plain-Chinese voice labels (ZERO raw internal voice IDs like `longanlingxin`!).
+/// - Honest saved/unsaved status badge & `>= 44×44pt` HIG touch targets.
 @MainActor
 internal struct SettingsQwenSection: View {
     @ObservedObject var settings: AppSettings
@@ -20,189 +21,156 @@ internal struct SettingsQwenSection: View {
         case failure(String)
     }
 
-    private enum VoiceOption: String, CaseIterable, Identifiable {
+    private enum ConsumerVoicePreset: String, CaseIterable, Identifiable {
         case tina = "Tina"
-        case longanlingxin = "longanlingxin"
-        case custom = "__custom__"
+        case lingxin = "longanlingxin"
 
         var id: String { rawValue }
 
-        var label: String {
+        var displayTitle: String {
             switch self {
-            case .tina: return "Tina（推荐 · 自然干练）"
-            case .longanlingxin: return "longanlingxin（灵动女声）"
-            case .custom: return "自定义音色 ID"
+            case .tina: return "甜美自然 · Tina（推荐）"
+            case .lingxin: return "温暖磁性 · 凌心"
             }
         }
     }
 
-    private var selectedVoiceOption: VoiceOption {
+    private var hasUnsavedDraft: Bool {
+        qwenAPIKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines) != settings.qwenAPIKey
+    }
+
+    private var selectedVoicePreset: ConsumerVoicePreset {
         let trimmed = settings.qwenVoice.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == VoiceOption.tina.rawValue || trimmed.isEmpty {
-            return .tina
+        if trimmed == ConsumerVoicePreset.lingxin.rawValue {
+            return .lingxin
         }
-        if trimmed == VoiceOption.longanlingxin.rawValue {
-            return .longanlingxin
-        }
-        return .custom
+        return .tina
     }
 
     var body: some View {
         Section {
-            Picker("实时摄影大脑", selection: $settings.agentBrainProvider) {
-                Text("通义 Qwen-Omni 实时 (推荐)").tag(AgentBrainProvider.qwenOmniRealtime)
-                Text("DeepSeek V4.1 Flash").tag(AgentBrainProvider.deepseekFlash)
-            }
-
-            if settings.agentBrainProvider == .qwenOmniRealtime {
-                qwenCredentialsFields
-            } else {
-                Text("当前 AI 摄影师使用 DeepSeek 轮询模式，可在下方「AI 密钥与连接」填写 DeepSeek API Key。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } header: {
-            Text("AI 摄影师大脑")
-        } footer: {
-            if settings.agentBrainProvider == .qwenOmniRealtime {
-                Text("通义 Qwen-Omni 实时模式支持 16kHz/24kHz 原生全双工语音、1 FPS 实时看画面与随时开口打断，密钥仅加密保存在本机钥匙串。")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var qwenCredentialsFields: some View {
-        // 1. Bailian DashScope API Key (Keychain)
-        HStack(spacing: 8) {
-            Group {
-                if revealQwenKey {
-                    TextField("sk-...（阿里云百炼 API Key）", text: $qwenAPIKeyDraft)
-                } else {
-                    SecureField("sk-...（阿里云百炼 API Key）", text: $qwenAPIKeyDraft)
+            // 1. Clean API Key Row with honest status + 44×44 eye button
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("AI 密钥")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if hasUnsavedDraft {
+                        Label("未保存", systemImage: "pencil.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    } else if case .success(_, let latencyMs) = testState {
+                        Label("已连接 (\(latencyMs)ms)", systemImage: "checkmark.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                    } else if settings.hasQwenRealtimeCredentials {
+                        Label("已配置", systemImage: "lock.shield.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                    } else {
+                        Label("未配置", systemImage: "info.circle")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .font(.system(.callout, design: .monospaced))
 
-            Button {
-                revealQwenKey.toggle()
-            } label: {
-                Image(systemName: revealQwenKey ? "eye.slash" : "eye")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(revealQwenKey ? "隐藏百炼密钥" : "显示百炼密钥")
-        }
-
-        // 2. Bailian Region
-        Picker("服务地域", selection: $settings.qwenRegion) {
-            ForEach(QwenRegion.allCases, id: \.self) { region in
-                Text(region.displayName).tag(region)
-            }
-        }
-
-        // 3. Dedicated Workspace ID or Custom WSS URL
-        if settings.qwenRegion == .custom {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("自定义实时 WebSocket 地址")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("wss://llm-xxxx.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime", text: $settings.qwenCustomWSSURL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(.caption, design: .monospaced))
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("业务空间 ID（例如 llm-xxxxxxxx）", text: $settings.qwenWorkspaceID)
+                HStack(spacing: 4) {
+                    Group {
+                        if revealQwenKey {
+                            TextField("输入百炼 API Key (sk-...)", text: $qwenAPIKeyDraft)
+                        } else {
+                            SecureField("输入百炼 API Key (sk-...)", text: $qwenAPIKeyDraft)
+                        }
+                    }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(.callout, design: .monospaced))
-                Text("在阿里云百炼控制台左上角切换业务空间即可看到 llm-xxxxxxxx")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
 
-        // 4. Voice Selector + Optional Custom Voice ID
-        Picker(
-            "导演音色",
-            selection: Binding<VoiceOption>(
-                get: { selectedVoiceOption },
-                set: { option in
-                    switch option {
-                    case .tina:
-                        settings.qwenVoice = VoiceOption.tina.rawValue
-                    case .longanlingxin:
-                        settings.qwenVoice = VoiceOption.longanlingxin.rawValue
-                    case .custom:
-                        if selectedVoiceOption != .custom {
-                            settings.qwenVoice = "Cherry"
-                        }
+                    Button {
+                        revealQwenKey.toggle()
+                    } label: {
+                        Image(systemName: revealQwenKey ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(revealQwenKey ? "隐藏密钥" : "显示密钥")
                 }
-            )
-        ) {
-            ForEach(VoiceOption.allCases) { option in
-                Text(option.label).tag(option)
             }
-        }
 
-        if selectedVoiceOption == .custom {
-            TextField("输入自定义音色名（如 Cherry / Serena）", text: $settings.qwenVoice)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.system(.callout, design: .monospaced))
-        }
-
-        // 5. One-Tap Live WebSocket Handshake Test
-        Button {
-            Task { await saveAndTestRealtimeConnection() }
-        } label: {
-            HStack {
-                if isTestingRealtime {
-                    ProgressView()
-                        .tint(Color("AccentColor"))
-                } else {
-                    Image(systemName: "bolt.horizontal.circle.fill")
-                        .foregroundStyle(Color("AccentColor"))
+            // 2. Workspace ID (only needed when not using custom WSS)
+            if settings.qwenRegion != .custom {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("空间 ID（如 llm-xxxxxxxx）", text: $settings.qwenWorkspaceID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.callout, design: .monospaced))
+                    Text("在百炼控制台左上角切换空间即可复制 llm-xxxxxxxx")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                Text(isTestingRealtime ? "正在握手测试通义实时服务…" : "测试实时连接")
-                    .fontWeight(.semibold)
-                Spacer()
-                if settings.hasQwenRealtimeCredentials && !isTestingRealtime {
-                    Text("已配置")
-                        .font(.caption.weight(.semibold))
+            }
+
+            // 3. Plain-Chinese Photographer Voice Picker (ZERO raw internal voice IDs!)
+            Picker(
+                "摄影师声音",
+                selection: Binding<ConsumerVoicePreset>(
+                    get: { selectedVoicePreset },
+                    set: { settings.qwenVoice = $0.rawValue }
+                )
+            ) {
+                ForEach(ConsumerVoicePreset.allCases) { preset in
+                    Text(preset.displayTitle).tag(preset)
+                }
+            }
+
+            // 4. One-Tap Save & Test Connection
+            Button {
+                Task { await saveAndTestRealtimeConnection() }
+            } label: {
+                HStack {
+                    if isTestingRealtime {
+                        ProgressView()
+                            .tint(Color("AccentColor"))
+                    } else {
+                        Image(systemName: "bolt.horizontal.circle.fill")
+                            .foregroundStyle(Color("AccentColor"))
+                    }
+                    Text(isTestingRealtime ? "正在测试连接…" : "保存并测试连接")
+                        .fontWeight(.semibold)
+                    Spacer()
+                }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .disabled(isTestingRealtime)
+
+            switch testState {
+            case .idle:
+                EmptyView()
+            case .success(let message, let latencyMs):
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                    Text("\(message)（\(latencyMs) ms）")
+                        .font(.caption)
                         .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
                 }
+            case .failure(let message):
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
-            .contentShape(Rectangle())
-        }
-        .disabled(isTestingRealtime)
-
-        switch testState {
-        case .idle:
-            EmptyView()
-        case .success(let message, let latencyMs):
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
-                Text("\(message)（\(latencyMs) ms）")
-                    .font(.caption)
-                    .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
-            }
-        case .failure(let message):
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
+        } header: {
+            Text("扶光 AI 摄影师")
+        } footer: {
+            Text("只需配置这 1 个密钥，即可同时开启实时语音摄影师、一拍三境洗片与智能修图；密钥仅加密保存在本机钥匙串。")
         }
     }
 
@@ -214,7 +182,7 @@ internal struct SettingsQwenSection: View {
         onCredentialsSaved()
 
         guard !trimmed.isEmpty else {
-            testState = .failure("请先输入阿里云百炼 API Key")
+            testState = .failure("请先输入 API Key")
             return
         }
 

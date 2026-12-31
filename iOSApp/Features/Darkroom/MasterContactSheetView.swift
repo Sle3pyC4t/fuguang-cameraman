@@ -12,6 +12,7 @@ public struct MasterContactSheetView: View {
     public let variants: [MasterPrintVariant]
     public let curatorNote: String
     public let renderedImages: [String: UIImage]
+    public let originalPreviewImage: UIImage?
     public let isRendering: Bool
     public let isExporting: Bool
     public let feedbackToast: String?
@@ -23,11 +24,13 @@ public struct MasterContactSheetView: View {
     public let onDismiss: () -> Void
 
     @State private var selectedVariantID: String?
+    @GestureState private var isComparingOriginal: Bool = false
 
     public init(
         variants: [MasterPrintVariant],
         curatorNote: String,
         renderedImages: [String: UIImage],
+        originalPreviewImage: UIImage? = nil,
         isRendering: Bool = false,
         isExporting: Bool = false,
         feedbackToast: String? = nil,
@@ -41,6 +44,7 @@ public struct MasterContactSheetView: View {
         self.variants = variants
         self.curatorNote = curatorNote
         self.renderedImages = renderedImages
+        self.originalPreviewImage = originalPreviewImage
         self.isRendering = isRendering
         self.isExporting = isExporting
         self.feedbackToast = feedbackToast
@@ -104,9 +108,9 @@ public struct MasterContactSheetView: View {
                             if let onDismissError {
                                 Button(action: onDismissError) {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: 11, weight: .bold))
                                         .foregroundStyle(.white.opacity(0.88))
-                                        .frame(width: 32, height: 32)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -162,13 +166,13 @@ public struct MasterContactSheetView: View {
                                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                                     }
                                     .foregroundStyle(isCurrent ? .black : .white.opacity(0.74))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
                                     .background(
                                         isCurrent ? Color("AccentColor") : Color.white.opacity(0.10),
                                         in: Capsule()
                                     )
-                                    .frame(minHeight: 36)
+                                    .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -246,12 +250,16 @@ public struct MasterContactSheetView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
 
-                    // Matted print canvas
+                    // Matted print canvas with @GestureState Hold-to-Compare original
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(Color.black)
 
-                        if let image = renderedImages[variant.id] {
+                        let shownImage: UIImage? = (isComparingOriginal && originalPreviewImage != nil)
+                            ? originalPreviewImage
+                            : renderedImages[variant.id]
+
+                        if let image = shownImage {
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFit()
@@ -266,6 +274,49 @@ public struct MasterContactSheetView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.white.opacity(0.65))
                             }
+                        }
+
+                        if originalPreviewImage != nil && renderedImages[variant.id] != nil {
+                            VStack {
+                                HStack {
+                                    if isComparingOriginal {
+                                        Text("原图")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(.black)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(Color("AccentColor"), in: Capsule())
+                                    }
+                                    Spacer()
+                                }
+                                Spacer()
+                                HStack {
+                                    Spacer()
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
+                                            .font(.system(size: 11, weight: .semibold))
+                                        Text("按住看原图")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(isComparingOriginal ? .black : .white)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isComparingOriginal ? Color("AccentColor") : Color.black.opacity(0.76),
+                                        in: Capsule()
+                                    )
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .updating($isComparingOriginal) { _, state, _ in
+                                                state = true
+                                            }
+                                    )
+                                }
+                            }
+                            .padding(10)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -291,12 +342,12 @@ public struct MasterContactSheetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Action row: `选用此境` (load into Darkroom) + `无损保存` (48MP lossless export)
-            HStack(spacing: 10) {
+            // Action row: `选用此境` + `无损保存` + 1-Tap `ShareLink`
+            HStack(spacing: 8) {
                 Button {
                     onSelectVariant(variant)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline.weight(.bold))
                         Text("选用此境")
@@ -314,7 +365,7 @@ public struct MasterContactSheetView: View {
                 Button {
                     onExportVariant(variant)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         if isExporting {
                             ProgressView()
                                 .scaleEffect(0.8)
@@ -323,7 +374,7 @@ public struct MasterContactSheetView: View {
                             Image(systemName: "square.and.arrow.down")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        Text("无损保存")
+                        Text("保存")
                             .font(.subheadline.weight(.semibold))
                     }
                     .foregroundStyle(.white)
@@ -338,6 +389,25 @@ public struct MasterContactSheetView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isExporting)
+
+                if let rendered = renderedImages[variant.id] {
+                    ShareLink(
+                        item: Image(uiImage: rendered),
+                        preview: SharePreview("扶光 · \(variant.title)", image: Image(uiImage: rendered))
+                    ) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 46)
+                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("分享这张大片")
+                }
             }
         }
     }
