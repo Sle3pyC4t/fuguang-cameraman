@@ -68,6 +68,7 @@
 		AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000590000000000000001 /* AgentStudioView+Banners.swift */; };
 		AA1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift */; };
 		AA1000610000000000000001 /* AgentShootSummarySheet+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000610000000000000001 /* AgentShootSummarySheet+Components.swift */; };
+		AA1000620000000000000001 /* FuguangDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000620000000000000001 /* FuguangDesignSystem.swift */; };
 		AA2000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000010000000000000001 /* Assets.xcassets */; };
 		AA3000010000000000000001 /* FuguangCore in Frameworks */ = {isa = PBXBuildFile; productRef = FF1000010000000000000001 /* FuguangCore */; };
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
@@ -138,6 +139,7 @@
 		BB1000590000000000000001 /* AgentStudioView+Banners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioView+Banners.swift"; sourceTree = "<group>"; };
 		BB1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuguangAgentHardwareBridge+SessionMedia.swift"; sourceTree = "<group>"; };
 		BB1000610000000000000001 /* AgentShootSummarySheet+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentShootSummarySheet+Components.swift"; sourceTree = "<group>"; };
+		BB1000620000000000000001 /* FuguangDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuguangDesignSystem.swift; sourceTree = "<group>"; };
 		BB2000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
@@ -174,6 +176,7 @@
 			children = (
 				DD1000020000000000000001 /* App */,
 				DD1000030000000000000001 /* Camera */,
+				DD1000140000000000000001 /* DesignSystem */,
 				DD1000040000000000000001 /* Export */,
 				DD1000050000000000000001 /* Features */,
 				DD1000100000000000000001 /* Resources */,
@@ -219,6 +222,14 @@
 				BB1000060000000000000001 /* VariableApertureBridge.swift */,
 			);
 			path = Camera;
+			sourceTree = "<group>";
+		};
+		DD1000140000000000000001 /* DesignSystem */ = {
+			isa = PBXGroup;
+			children = (
+				BB1000620000000000000001 /* FuguangDesignSystem.swift */,
+			);
+			path = DesignSystem;
 			sourceTree = "<group>";
 		};
 		DD1000040000000000000001 /* Export */ = {
@@ -490,6 +501,7 @@
 				AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */,
 				AA1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift in Sources */,
 				AA1000610000000000000001 /* AgentShootSummarySheet+Components.swift in Sources */,
+				AA1000620000000000000001 /* FuguangDesignSystem.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

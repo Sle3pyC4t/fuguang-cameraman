@@ -15,7 +15,7 @@ import SwiftUI
 ///    - Renders crisp amber corner brackets + gravity-rotated clickable pill tags right over each visible object
 ///      proposed by DeepSeek Vision.
 /// 3. **Transient Confirmation Brackets (`subjectStatus == .clear`)**:
-///    - Briefly flashes golden corner brackets + `🎯 <name>` for `1.5s` whenever a subject is newly confirmed/locked,
+///    - Briefly flashes brass corner brackets + `scope <name>` for `1.5s` whenever a subject is newly confirmed/locked,
 ///      then fades out completely so composition stays 100% unobstructed.
 @MainActor
 public struct SubjectSelectionOverlay: View {
@@ -156,16 +156,20 @@ public struct SubjectSelectionOverlay: View {
                         )
                     }
                 }()
-                Text("🎯 \(name)")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(.black)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color("AccentColor"), in: Capsule())
-                    .shadow(color: .black.opacity(0.55), radius: 5, y: 2)
-                    .rotationEffect(.degrees(orientationModel.rotationAngleDegrees))
-                    .position(badgePos)
+                HStack(spacing: 4) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(FuguangColor.brassGold)
+                    Text(name)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
+                .rotationEffect(.degrees(orientationModel.rotationAngleDegrees))
+                .position(badgePos)
             }
         }
     }

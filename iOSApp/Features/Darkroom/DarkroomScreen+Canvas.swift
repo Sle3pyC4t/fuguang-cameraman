@@ -156,13 +156,18 @@ extension DarkroomScreen {
                     }
 
                     if let toastMessage = viewModel.statusToast {
-                        Text(toastMessage)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .background(Color(red: 0.28, green: 0.90, blue: 0.56), in: Capsule())
-                            .padding(.bottom, 8)
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(FuguangColor.opticalJade)
+                            Text(toastMessage)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(FuguangColor.ivoryShutter)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .fuguangGlassCapsule(accent: FuguangColor.opticalJade, strokeWidth: FuguangMetric.hairline)
+                        .padding(.bottom, 8)
                     }
 
                     if let bannerMessage = viewModel.errorBanner {
@@ -197,19 +202,16 @@ extension DarkroomScreen {
                             Spacer()
                             HStack(spacing: 5) {
                                 Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.caption2.weight(.medium))
                                 Text("按住对比")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(FuguangFont.microLabel)
                             }
-                            .foregroundStyle(isComparingOriginal ? .black : .white)
+                            .foregroundStyle(isComparingOriginal ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                isComparingOriginal ? Color("AccentColor") : Color.black.opacity(0.70),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(.white.opacity(0.26), lineWidth: 0.7)
+                            .frame(height: 32)
+                            .fuguangGlassCapsule(
+                                accent: isComparingOriginal ? FuguangColor.brassGold : nil,
+                                strokeWidth: isComparingOriginal ? FuguangMetric.activeStroke : FuguangMetric.hairline
                             )
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())

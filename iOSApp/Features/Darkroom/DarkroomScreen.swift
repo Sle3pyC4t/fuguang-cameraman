@@ -125,6 +125,7 @@ public struct DarkroomScreen: View {
 
     @Environment(\.dismiss) internal var dismiss
     @Environment(\.scenePhase) internal var scenePhase
+    @Namespace internal var darkroomTabNamespace
 
     @StateObject internal var viewModel: DarkroomViewModel
 
@@ -437,16 +438,21 @@ public struct DarkroomScreen: View {
     }
 
     private func exifCaptionBar(_ exifLine: String) -> some View {
-        Text(exifLine)
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.60))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 12)
-            .padding(.top, 5)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity)
-            .background(Color.black)
+        VStack(spacing: 0) {
+            Text(exifLine)
+                .font(FuguangFont.opticalReadout(size: 11, weight: .medium))
+                .tracking(0.6)
+                .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.62))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(FuguangColor.obsidianCanvas)
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: FuguangMetric.hairline)
+        }
     }
 
     @ViewBuilder

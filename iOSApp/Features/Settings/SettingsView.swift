@@ -50,6 +50,8 @@ public struct SettingsView: View {
     public var body: some View {
         NavigationStack {
             Form {
+                brandHeaderSection
+
                 if let update = updateChecker.availableUpdate {
                     updateAvailableSection(update)
                 }
@@ -62,11 +64,17 @@ public struct SettingsView: View {
                         onSettingsChanged?()
                     }
                 )
+                .listRowBackground(FuguangColor.obsidianRow)
 
                 shootingExperienceSection
+                    .listRowBackground(FuguangColor.obsidianRow)
 
                 advancedAndDeveloperSection
+                    .listRowBackground(FuguangColor.obsidianRow)
             }
+            .scrollContentBackground(.hidden)
+            .background(FuguangColor.obsidianCanvas.ignoresSafeArea())
+            .tint(FuguangColor.brassGold)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -110,6 +118,44 @@ public struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Editorial Brand Lockup Header
+
+    private var brandHeaderSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(FuguangColor.obsidianSurface)
+                        .frame(width: 44, height: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(FuguangColor.accentHairline(FuguangColor.brassGold), lineWidth: 0.8)
+                        )
+                    Image(systemName: "camera.aperture")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(FuguangColor.brassGold)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("扶光")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(FuguangColor.ivoryShutter)
+                        Text("FUGUANG")
+                            .font(FuguangFont.opticalReadout(size: 10.5, weight: .semibold))
+                            .tracking(1.4)
+                            .foregroundStyle(FuguangColor.brassGold)
+                    }
+                    Text("私人 AI 摄影师 · \(updateChecker.currentVersionDisplay)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(FuguangColor.obsidianRow)
     }
 
     // MARK: - Section 0: Available Update Banner (Shown only when an update exists)
@@ -282,8 +328,8 @@ public struct SettingsView: View {
                         Spacer()
                         if case .success(let ms) = deepSeekTestState {
                             Text("\(ms)ms")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.green)
+                                .font(FuguangFont.opticalReadout(size: 11, weight: .semibold))
+                                .foregroundStyle(FuguangColor.opticalJade)
                         }
                     }
                 }
@@ -370,7 +416,7 @@ public struct SettingsView: View {
                 if let feedback = diagnosticsFeedback {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                            .foregroundStyle(FuguangColor.opticalJade)
                         Text(feedback)
                             .font(.caption)
                             .foregroundStyle(.secondary)

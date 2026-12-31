@@ -13,85 +13,81 @@ extension ViewfinderScreen {
     internal var topBar: some View {
         let isAutoOn = settings.isAutoGuidanceEnabled
         return ZStack {
-            // Center: Aspect Ratio (+ RAW & Variable Aperture toggles in Pro Mode — cleanly fits 393pt with zero Zoom Row overlap!)
-            HStack(spacing: 4) {
+            // Center: Aspect Ratio (+ RAW & Variable Aperture toggles in Pro Mode — unified 36pt obsidian glass!)
+            HStack(spacing: 6) {
                 aspectRatioPillButton
                 if settings.isProMode {
                     Button {
                         cycleCaptureFormat()
                     } label: {
                         Text(cameraEngine.effectiveCaptureFormat.displayName)
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(cameraEngine.effectiveCaptureFormat == .heif ? .white.opacity(0.75) : Color("AccentColor"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.09), in: Capsule())
+                            .font(FuguangFont.opticalReadout(size: 10.5, weight: .semibold))
+                            .tracking(0.4)
+                            .foregroundStyle(cameraEngine.effectiveCaptureFormat == .heif ? FuguangColor.ivoryShutter.opacity(0.84) : FuguangColor.brassGold)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: FuguangMetric.controlBarHeight)
+                            .fuguangGlassCapsule(accent: cameraEngine.effectiveCaptureFormat == .heif ? nil : FuguangColor.brassGold)
                             .rotationEffect(iconRotationAngle)
                             .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                     .accessibilityLabel("切换 RAW 与 HEIF 格式")
 
                     if cameraEngine.capabilities.supportsVariableAperture {
                         Button {
-                            withAnimation(.snappy(duration: 0.2)) {
+                            withAnimation(FuguangMotion.opticalSnap) {
                                 showProApertureStrip.toggle()
                             }
                         } label: {
                             Text(VariableApertureBridge.formatApertureStop(cameraEngine.telemetry.aperture))
-                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(showProApertureStrip ? .black : Color("AccentColor"))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(
-                                    showProApertureStrip ? Color("AccentColor") : Color.white.opacity(0.09),
-                                    in: Capsule()
+                                .font(FuguangFont.opticalReadout(size: 10.5, weight: .semibold))
+                                .foregroundStyle(showProApertureStrip ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.90))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: FuguangMetric.controlBarHeight)
+                                .fuguangGlassCapsule(
+                                    accent: showProApertureStrip ? FuguangColor.brassGold : nil,
+                                    strokeWidth: showProApertureStrip ? FuguangMetric.activeStroke : FuguangMetric.hairline
                                 )
                                 .rotationEffect(iconRotationAngle)
                                 .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FuguangTactileButtonStyle())
                         .accessibilityLabel("手动光圈档位")
                     }
                 }
             }
 
             HStack(spacing: 0) {
-                // Left: Compact Auto Guidance toggle (rotates cleanly ±90°!) + Flash
+                // Left: Unified 36pt Obsidian-Glass Auto Guidance pill + Flash
                 HStack(spacing: 2) {
                     Button {
                         toggleAutoGuidance()
                     } label: {
-                        VStack(spacing: 1) {
+                        HStack(spacing: 4) {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(isAutoOn ? Color("AccentColor") : .white.opacity(0.68))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isAutoOn ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.68))
                             Text("自动")
-                                .font(.system(size: 9.5, weight: .bold))
+                                .font(FuguangFont.microLabel)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(isAutoOn ? .white : .white.opacity(0.72))
-                        .frame(width: 44, height: 36)
-                        .background(
-                            isAutoOn ? Color("AccentColor").opacity(0.28) : Color.white.opacity(0.11),
-                            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(
-                                isAutoOn ? Color("AccentColor") : Color.white.opacity(0.12),
-                                lineWidth: 0.9
-                            )
+                        .foregroundStyle(isAutoOn ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.76))
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: FuguangMetric.controlBarHeight)
+                        .fuguangGlassCapsule(
+                            accent: isAutoOn ? FuguangColor.brassGold : nil,
+                            strokeWidth: isAutoOn ? FuguangMetric.activeStroke : FuguangMetric.hairline
                         )
                         .rotationEffect(iconRotationAngle)
                         .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
-                        .frame(width: 48, height: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                     .accessibilityLabel(isAutoOn ? "关闭自动拍照引导" : "开启自动拍照引导")
 
                     flashToggleButton
@@ -178,28 +174,27 @@ extension ViewfinderScreen {
     }
 
     internal var aspectRatioPillButton: some View {
-        Button {
+        let isCustom = cameraEngine.captureAspectRatio != .ratio4x3
+        return Button {
             viewModel.activeHiddenFrame = nil
             cameraEngine.cycleCaptureAspectRatio()
         } label: {
             Text(cameraEngine.captureAspectRatio.rawValue)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(cameraEngine.captureAspectRatio == .ratio4x3 ? .white.opacity(0.84) : Color("AccentColor"))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.09), in: Capsule())
-                .overlay(
-                    Capsule().strokeBorder(
-                        cameraEngine.captureAspectRatio == .ratio4x3 ? Color.white.opacity(0.14) : Color("AccentColor").opacity(0.65),
-                        lineWidth: 0.75
-                    )
+                .font(FuguangFont.opticalReadout(size: 11, weight: .semibold))
+                .tracking(0.4)
+                .foregroundStyle(isCustom ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.88))
+                .padding(.horizontal, 11)
+                .frame(minHeight: FuguangMetric.controlBarHeight)
+                .fuguangGlassCapsule(
+                    accent: isCustom ? FuguangColor.brassGold : nil,
+                    strokeWidth: isCustom ? FuguangMetric.activeStroke : FuguangMetric.hairline
                 )
                 .rotationEffect(iconRotationAngle)
                 .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FuguangTactileButtonStyle())
         .accessibilityLabel("切换画面比例：当前 \(cameraEngine.captureAspectRatio.rawValue)")
     }
 
@@ -241,16 +236,15 @@ extension ViewfinderScreen {
             cameraEngine.toggleCameraPosition()
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath.camera")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white.opacity(0.92))
-                .frame(width: 40, height: 40)
-                .background(Color.white.opacity(0.12), in: Circle())
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.92))
+                .fuguangGlassCircle(size: 38)
                 .rotationEffect(iconRotationAngle)
                 .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FuguangTactileButtonStyle())
         .accessibilityLabel("切换前后镜头")
     }
 
@@ -271,35 +265,30 @@ extension ViewfinderScreen {
         }
     }
     internal var cameraModeSwitchStrip: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 32) {
             ForEach(FuguangMode.allCases, id: \.self) { mode in
                 let isSelected = (viewModel.appCameraMode == mode)
                 Button {
                     guard viewModel.appCameraMode != mode else { return }
                     FuguangHapticsEngine.shared.playFilmRollDetent()
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(FuguangMotion.opticalSnap) {
                         viewModel.appCameraMode = mode
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        if mode == .aiPhotographer {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .bold))
-                        }
+                    VStack(spacing: 5) {
                         Text(mode.rawValue)
-                            .font(.system(size: 13.5, weight: isSelected ? .heavy : .semibold))
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .tracking(0.8)
+                            .foregroundStyle(isSelected ? FuguangColor.brassGold : Color.white.opacity(0.45))
+
+                        Circle()
+                            .fill(isSelected ? FuguangColor.brassGold : Color.clear)
+                            .frame(width: 4, height: 4)
                     }
-                    .foregroundStyle(isSelected ? .black : .white.opacity(0.76))
-                    .padding(.horizontal, 16)
-                    .frame(minWidth: 96, minHeight: 34)
-                    .background(
-                        isSelected ? Color("AccentColor") : Color.white.opacity(0.08),
-                        in: Capsule()
-                    )
-                    .frame(minHeight: 44)
+                    .frame(minWidth: 78, minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
             }
         }
         .frame(maxWidth: .infinity)
@@ -313,7 +302,7 @@ extension ViewfinderScreen {
                     let target: FuguangMode = value.translation.width < 0 ? .freeShoot : .aiPhotographer
                     guard viewModel.appCameraMode != target else { return }
                     FuguangHapticsEngine.shared.playFilmRollDetent()
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(FuguangMotion.opticalSnap) {
                         viewModel.appCameraMode = target
                     }
                 }
@@ -351,27 +340,28 @@ extension ViewfinderScreen {
                     cameraEngine.setDisplayZoomFactor(factor, animated: true)
                 } label: {
                     Text(formatZoomStop(factor, currentZoom: currentZoom, isSelected: isSelected))
-                        .font(.system(size: isSelected ? 11.5 : 10.5, weight: isSelected ? .bold : .medium, design: .monospaced))
-                        .foregroundStyle(isSelected ? Color("AccentColor") : .white.opacity(0.84))
-                        .frame(minWidth: 32, minHeight: 30)
+                        .font(FuguangFont.opticalReadout(size: isSelected ? 11.5 : 10.5, weight: isSelected ? .bold : .medium))
+                        .foregroundStyle(isSelected ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.80))
+                        .frame(width: 30, height: 30)
                         .background(
                             Circle()
-                                .fill(isSelected ? Color.white.opacity(0.18) : Color.white.opacity(0.07))
+                                .fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
                         )
                         .overlay(
                             Circle()
-                                .strokeBorder(isSelected ? Color("AccentColor").opacity(0.85) : Color.clear, lineWidth: 1.0)
+                                .strokeBorder(isSelected ? FuguangColor.brassGold.opacity(0.85) : Color.clear, lineWidth: FuguangMetric.activeStroke)
                         )
                         .rotationEffect(iconRotationAngle)
                         .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
-                        .frame(minWidth: 38, minHeight: 44)
+                        .frame(minWidth: 36, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
             }
         }
         .padding(.horizontal, 6)
-        .background(Color.white.opacity(0.06), in: Capsule())
+        .frame(height: FuguangMetric.controlBarHeight)
+        .fuguangGlassCapsule()
     }
     internal var proApertureStripContent: some View {
         HStack(spacing: 6) {
@@ -448,34 +438,31 @@ internal struct DockKitConnectedBannerLeaf: View {
             VStack {
                 HStack(spacing: 8) {
                     Image(systemName: "link.circle.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(FuguangColor.opticalJade)
                     Button(action: onEnterAIStudio) {
                         Text("已连接 \(dockKit.accessoryName.isEmpty ? "Flow 2 Pro" : dockKit.accessoryName) · 开启 AI 摄影师 →")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(FuguangColor.ivoryShutter)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
 
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.75))
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                     .accessibilityLabel("关闭云台提示")
                 }
                 .padding(.leading, 12)
                 .padding(.trailing, 4)
                 .padding(.vertical, 5)
-                .background(.black.opacity(0.84), in: Capsule())
-                .overlay(
-                    Capsule().strokeBorder(Color(red: 0.28, green: 0.90, blue: 0.56).opacity(0.70), lineWidth: 0.9)
-                )
+                .fuguangGlassCapsule(accent: FuguangColor.opticalJade, strokeWidth: FuguangMetric.hairline)
                 .padding(.top, 10)
                 Spacer()
             }

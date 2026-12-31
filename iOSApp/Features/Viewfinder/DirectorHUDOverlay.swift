@@ -10,7 +10,7 @@ import SwiftUI
 ///    - Top-center high-contrast status pill (`AI 正在看画面…` / `正在围绕「...」分析…` / `网络稍慢，AI 思考中…` + `取消`)
 ///      AND subtle breathing `2pt` amber glow border around the viewfinder frame while AI is analyzing or verifying!
 /// 3. **Subject Lock Badge & Thumb-Friendly Disambiguation Strip**:
-///    - Displays calm top badge `🎯 拍：<subject> ✕` when a subject is confirmed/locked.
+///    - Displays calm top badge `scope 拍：<subject> ✕` when a subject is confirmed/locked.
 ///    - Displays thumb-friendly bottom `想拍哪个？` candidate strip + `◎ 自己圈` button right above `[ ● AI ]`
 ///      whenever `pendingCandidates` is non-empty.
 /// 4. **Portrait-Lock-Immune Virtual Gravity-Rotated HUD Frame**:
@@ -52,7 +52,7 @@ public struct DirectorHUDOverlay: View {
 
     @State private var thinkingBorderPulse: Bool = false
 
-    private let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
+    private let opticalJade = FuguangColor.opticalJade
 
     public init(
         motionTracker: MotionGuidanceTracker,
@@ -132,18 +132,17 @@ public struct DirectorHUDOverlay: View {
                 || !pendingCandidates.isEmpty
 
             ZStack {
-                // 0. Breathing 2pt amber glow border while AI is analyzing (unmistakable live thinking cue!)
+                // 0. Whisper-thin 1.0pt brass breathing hairline while AI is analyzing
                 if isAnalyzing && !isSubjectSelectionMode {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .strokeBorder(
-                            Color("AccentColor").opacity(thinkingBorderPulse ? 0.85 : 0.28),
-                            lineWidth: 2.2
+                            FuguangColor.brassGold.opacity(thinkingBorderPulse ? 0.50 : 0.15),
+                            lineWidth: FuguangMetric.activeStroke
                         )
-                        .shadow(color: Color("AccentColor").opacity(thinkingBorderPulse ? 0.50 : 0.15), radius: 8)
                         .allowsHitTesting(false)
                         .onAppear {
                             thinkingBorderPulse = false
-                            withAnimation(.easeInOut(duration: 0.78).repeatForever(autoreverses: true)) {
+                            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
                                 thinkingBorderPulse = true
                             }
                         }
@@ -161,29 +160,28 @@ public struct DirectorHUDOverlay: View {
                     onDismissGuidance: onDismissGuidance
                 )
 
-                // 2. Rotated Countdown Numeral (upright in Portrait & Landscape!)
+                // 2. Rotated Countdown Numeral (architectural optical display — zero .rounded!)
                 if let remaining = countdownRemaining {
                     VStack(spacing: 12) {
                         Text("\(remaining)")
-                            .font(.system(size: 86, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.78), radius: 10)
+                            .font(FuguangFont.countdownHero(size: 86))
+                            .foregroundStyle(FuguangColor.ivoryShutter)
+                            .shadow(color: .black.opacity(0.75), radius: 10)
                         if let onCancelCountdown {
                             Button(action: onCancelCountdown) {
                                 Text("点击取消")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(FuguangColor.ivoryShutter)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
-                                    .background(.black.opacity(0.74), in: Capsule())
+                                    .fuguangGlassCapsule()
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FuguangTactileButtonStyle())
                         }
                     }
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
 
                 // 3. Top Status Pills & Bottom Disambiguation / Telemetry Chrome
@@ -328,38 +326,37 @@ public struct DirectorHUDOverlay: View {
         .padding(.leading, 13)
         .padding(.trailing, onCancelAnalyzing != nil ? 4 : 14)
         .padding(.vertical, onCancelAnalyzing != nil ? 2 : 8)
-        .background(.black.opacity(0.84), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.82), lineWidth: 1.1))
-        .shadow(color: .black.opacity(0.60), radius: 8, y: 2)
+        .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
     }
 
     private func lockedSubjectTopPill(_ subject: String) -> some View {
         HStack(spacing: 6) {
-            Text("🎯 拍：\(subject)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
+            Image(systemName: "scope")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(FuguangColor.brassGold)
+            Text("拍：\(subject)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(FuguangColor.ivoryShutter)
                 .lineLimit(1)
 
             if let onClearLockedSubject {
                 Button(action: onClearLockedSubject) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.82))
                         .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.16), in: Circle())
+                        .background(Color.white.opacity(0.14), in: Circle())
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .accessibilityLabel("取消锁定主角")
             }
         }
         .padding(.leading, 12)
         .padding(.trailing, onClearLockedSubject != nil ? 2 : 12)
         .padding(.vertical, onClearLockedSubject != nil ? 1 : 6)
-        .background(.black.opacity(0.76), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9))
-        .shadow(color: .black.opacity(0.50), radius: 6, y: 2)
+        .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
     }
 
     // MARK: - Thumb-Friendly Bottom Disambiguation Strip
@@ -478,9 +475,7 @@ public struct DirectorHUDOverlay: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(.black.opacity(0.76), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.65), lineWidth: 0.9))
-        .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+        .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
     }
 
     private func cinemaActiveResetRow(onReset: @escaping () -> Void) -> some View {
@@ -492,29 +487,28 @@ public struct DirectorHUDOverlay: View {
         }()
 
         return Button(action: onReset) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color("AccentColor"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FuguangColor.brassGold)
                 Text(shortTag)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(FuguangFont.microLabel)
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .lineLimit(1)
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.82))
                     .frame(width: 18, height: 18)
-                    .background(Color.white.opacity(0.16), in: Circle())
+                    .background(Color.white.opacity(0.14), in: Circle())
             }
-            .padding(.leading, 9)
+            .padding(.leading, 10)
             .padding(.trailing, 5)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.74), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color("AccentColor").opacity(0.62), lineWidth: 0.85))
+            .padding(.vertical, 5)
+            .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
             .frame(minHeight: 40)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FuguangTactileButtonStyle())
         .accessibilityLabel("退出\(shortTag)，恢复原图")
     }
 
@@ -525,17 +519,17 @@ public struct DirectorHUDOverlay: View {
         let barContent = HStack(spacing: 4) {
             HStack(spacing: 3) {
                 Circle()
-                    .fill(isGlowing ? Color("AccentColor") : emerald)
+                    .fill(isGlowing ? FuguangColor.brassGold : opticalJade)
                     .frame(width: 5, height: 5)
                 Text("AI")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isCinemaLookActive ? Color("AccentColor") : .white.opacity(0.92))
+                    .font(FuguangFont.opticalReadout(size: 9.5, weight: .bold))
+                    .foregroundStyle(isCinemaLookActive ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.92))
                     .lineLimit(1)
             }
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
             .background(
-                isCinemaLookActive ? Color("AccentColor").opacity(0.18) : Color.white.opacity(0.12),
+                isCinemaLookActive ? FuguangColor.brassGold.opacity(0.16) : Color.white.opacity(0.10),
                 in: Capsule()
             )
 
@@ -551,20 +545,16 @@ public struct DirectorHUDOverlay: View {
             dot
             telemetrySegment(formattedEV, highlighted: recentlyAIAdjustedFields.contains(.evBias) || isCinemaLookActive)
         }
-        .font(.system(size: 10, weight: .medium, design: .monospaced))
-        .monospacedDigit()
+        .font(FuguangFont.opticalReadout(size: 10, weight: .medium))
+        .tracking(0.3)
         .lineLimit(1)
         .minimumScaleFactor(0.70)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5.5)
-        .background(.black.opacity(0.68), in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(
-                isGlowing ? Color("AccentColor").opacity(0.68) : Color.white.opacity(0.16),
-                lineWidth: isCinemaLookActive ? 0.95 : 0.75
-            )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .fuguangGlassCapsule(
+            accent: isGlowing ? FuguangColor.brassGold : nil,
+            strokeWidth: isCinemaLookActive ? FuguangMetric.activeStroke : FuguangMetric.hairline
         )
-        .shadow(color: isCinemaLookActive ? Color("AccentColor").opacity(0.26) : .clear, radius: 7)
         .animation(.easeInOut(duration: 0.25), value: recentlyAIAdjustedFields)
         .animation(.easeInOut(duration: 0.35), value: isCinemaLookActive)
 

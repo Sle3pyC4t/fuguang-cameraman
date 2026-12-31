@@ -282,41 +282,27 @@ extension ViewfinderScreen {
         let isHighlighted = viewModel.isSubjectSelectionMode || viewModel.lockedSubject != nil
         return Button {
             if viewModel.isSubjectSelectionMode {
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(FuguangMotion.opticalSnap) {
                     viewModel.isSubjectSelectionMode = false
                 }
             } else {
                 enterSubjectSelectionMode()
             }
         } label: {
-            VStack(spacing: 1) {
-                Image(systemName: "scope")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("主角")
-                    .font(.system(size: 9, weight: .bold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(viewModel.isSubjectSelectionMode ? .black : (isHighlighted ? Color("AccentColor") : .white.opacity(0.90)))
-            .frame(width: 40, height: 38)
-            .background(
-                viewModel.isSubjectSelectionMode
-                    ? Color("AccentColor")
-                    : (isHighlighted ? Color("AccentColor").opacity(0.24) : Color.white.opacity(0.12)),
-                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(
-                        isHighlighted ? Color("AccentColor") : Color.white.opacity(0.14),
-                        lineWidth: 0.9
-                    )
-            )
-            .rotationEffect(iconRotationAngle)
-            .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            Image(systemName: "scope")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isHighlighted ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.92))
+                .fuguangGlassCircle(
+                    size: 38,
+                    accent: isHighlighted ? FuguangColor.brassGold : nil,
+                    strokeWidth: isHighlighted ? FuguangMetric.activeStroke : FuguangMetric.hairline
+                )
+                .rotationEffect(iconRotationAngle)
+                .animation(.easeInOut(duration: 0.22), value: orientationModel.physicalOrientation)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FuguangTactileButtonStyle())
         .disabled(cameraEngine.authorizationStatus == .denied || cameraEngine.authorizationStatus == .restricted)
         .accessibilityLabel(viewModel.isSubjectSelectionMode ? "取消圈选主角" : "圈选拍摄主角")
     }
@@ -387,47 +373,63 @@ internal struct ProShutterButton: View {
     @State private var handledNormalEnd: Bool = false
     @State private var holdTask: Task<Void, Never>?
 
-    private let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
+    private let opticalJade = FuguangColor.opticalJade
 
     var body: some View {
         ZStack {
+            // Luminous optical jade halo ring ONLY when aligned (inner disk stays refined ivory!)
             if isAligned && !isCountingDown {
                 Circle()
-                    .stroke(emerald.opacity(0.85), lineWidth: 3.5)
-                    .frame(width: 84, height: 84)
-                    .shadow(color: emerald.opacity(0.65), radius: 10)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    .stroke(opticalJade.opacity(0.65), lineWidth: 2.0)
+                    .frame(width: 82, height: 82)
+                    .shadow(color: opticalJade.opacity(0.45), radius: 10)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
             }
 
+            // Machined Leica outer double-bezel
             Circle()
-                .strokeBorder(isCountingDown ? Color.red : (isAligned ? emerald : Color.white), lineWidth: 3.5)
-                .frame(width: 74, height: 74)
+                .strokeBorder(
+                    isCountingDown ? FuguangColor.opticalCrimson : (isAligned ? opticalJade : FuguangColor.ivoryShutter.opacity(0.92)),
+                    lineWidth: FuguangMetric.bezelStroke
+                )
+                .frame(width: 72, height: 72)
 
             if holdProgress > 0.01 {
                 Circle()
                     .trim(from: 0, to: holdProgress)
-                    .stroke(Color("AccentColor"), style: StrokeStyle(lineWidth: 4.0, lineCap: .round))
+                    .stroke(FuguangColor.brassGold, style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .frame(width: 74, height: 74)
+                    .frame(width: 72, height: 72)
             }
 
             if isCountingDown {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.red)
-                    .frame(width: 28, height: 28)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(FuguangColor.opticalCrimson)
+                    .frame(width: 26, height: 26)
             } else {
                 Circle()
-                    .fill(isCapturingBurst ? Color("AccentColor") : (isAligned ? emerald : Color.white))
-                    .frame(width: 62, height: 62)
-                    .scaleEffect((isFingerDown || isCapturingPhoto) ? 0.86 : 1.0)
-                    .animation(.easeOut(duration: 0.12), value: isFingerDown)
-                    .animation(.easeOut(duration: 0.12), value: isCapturingPhoto)
+                    .fill(isCapturingBurst ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
+                    .frame(width: 60, height: 60)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.82), Color.black.opacity(0.18)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                    )
+                    .scaleEffect((isFingerDown || isCapturingPhoto) ? 0.87 : 1.0)
+                    .animation(FuguangMotion.mechanicalShutter, value: isFingerDown)
+                    .animation(FuguangMotion.mechanicalShutter, value: isCapturingPhoto)
             }
         }
         .frame(width: 86, height: 86)
         .opacity(isDisabled ? 0.38 : 1.0)
         .contentShape(Circle())
-        .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isAligned)
+        .animation(FuguangMotion.mechanicalShutter, value: isAligned)
         .allowsHitTesting(!isDisabled)
         .gesture(
             DragGesture(minimumDistance: 0)

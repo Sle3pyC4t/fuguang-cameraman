@@ -15,8 +15,8 @@ public struct AgentStudioView: View {
 
     @State private var pendingDarkroomRequest: (shot: CapturedAgentShot, customRecipe: ColorRecipe?, autoLaunchContactSheet: Bool)?
 
-    internal let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
-    internal let cyan = Color(red: 0.30, green: 0.84, blue: 0.96)
+    internal let opticalJade = FuguangColor.opticalJade
+    internal let cyan = Color(red: 0.36, green: 0.80, blue: 0.92)
 
     public init(
         viewModel: AgentStudioViewModel,
@@ -178,13 +178,12 @@ public struct AgentStudioView: View {
     private func centerStageLayer(snapshot: AgentSessionSnapshot) -> some View {
         if let count = snapshot.activeCountdown {
             Text("\(count)")
-                .font(.system(size: 120, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.92), radius: 16, y: 4)
-                .shadow(color: .black.opacity(0.75), radius: 4, y: 2)
+                .font(FuguangFont.countdownHero(size: 112))
+                .foregroundStyle(FuguangColor.ivoryShutter)
+                .shadow(color: .black.opacity(0.75), radius: 16, y: 4)
+                .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
                 .allowsHitTesting(false)
-                .transition(.scale(scale: 1.25).combined(with: .opacity))
+                .transition(.scale(scale: 1.18).combined(with: .opacity))
         } else if snapshot.shouldShowHumanMoveArrow, let dir = snapshot.humanMoveDirection {
             humanMoveArrowOverlay(direction: dir, hint: snapshot.humanMoveHint)
                 .allowsHitTesting(false)
@@ -194,41 +193,29 @@ public struct AgentStudioView: View {
             } label: {
                 VStack(spacing: 8) {
                     Image(systemName: "hand.thumbsup.circle.fill")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(cyan)
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(FuguangColor.brassGold)
                     Text("准备好说「好了」或点这里")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
-                .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
+                .fuguangGlassCard(cornerRadius: 18, accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
         } else if viewModel.isListeningForBargeIn || (!viewModel.isUsingQwenRealtime && snapshot.phase == .listening) {
             VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(Color.black.opacity(0.78))
-                        .frame(width: 72, height: 72)
-                    Circle()
-                        .strokeBorder(emerald, lineWidth: 2.2)
-                        .frame(width: 68, height: 68)
-                    Image(systemName: "waveform")
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(emerald)
-                }
+                Image(systemName: "waveform")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(opticalJade)
+                    .fuguangGlassCircle(size: 64, accent: opticalJade, strokeWidth: FuguangMetric.activeStroke)
                 Text("正在听你说…")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.82), in: Capsule())
+                    .padding(.vertical, 6)
+                    .fuguangGlassCapsule()
             }
             .allowsHitTesting(false)
         }
@@ -248,23 +235,16 @@ public struct AgentStudioView: View {
             }
         }()
         return VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(0.82))
-                    .frame(width: 78, height: 78)
-                    .overlay(Circle().strokeBorder(Color("AccentColor"), lineWidth: 2.2))
-                Image(systemName: symbol)
-                    .font(.system(size: 36, weight: .heavy))
-                    .foregroundStyle(Color("AccentColor"))
-            }
+            Image(systemName: symbol)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(FuguangColor.brassGold)
+                .fuguangGlassCircle(size: 72, accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.activeStroke)
             Text((hint?.isEmpty == false ? hint : nil) ?? direction.defaultShortLabel)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.white)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(FuguangColor.ivoryShutter)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color.black.opacity(0.84), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+                .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
         }
-        .shadow(color: .black.opacity(0.60), radius: 10, y: 4)
     }
 }

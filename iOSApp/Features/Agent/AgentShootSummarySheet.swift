@@ -2,15 +2,14 @@ import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
-/// V5.2 High-Craft Wrap & Curation Gallery (`成片精选`):
+/// V5.3 Museum-Grade Wrap & Curation Gallery (`成片精选`):
 ///
-/// - Crisp `>= 960px` hero photo pager (`.page(indexDisplayMode: .never)` — ZERO UIPageControl dot overlap!)
-///   with tap-to-zoom fullscreen viewer & `@GestureState` **按住看原图** (`originalUnfilteredData`).
-/// - Custom page indicator + honest Vision Critic verdict + instant 1-tap **Quick Film Look Strip**
-///   (`原片` / `柯达暖调` / `富士经典` / `理光街拍` / `高级黑白`) + **`洗三版大片` / `精修` / `ShareLink`**
-///   cleanly positioned BELOW the photo pager so the hero photo gets `>= 320pt` unobstructed height.
-/// - Honest winner-only **`保存精选到相册`** tracking exact `savedIDs` per shot (partial-failure safe,
-///   post-save look edits cleanly re-save in-place without duplicating Photos entries!).
+/// - Archival obsidian canvas (`#08080A`), borderless editorial header, concentric museum print mat
+///   (`outer 20` -> `pad 8` -> `mat 12` -> `printCorner 4`), and tracked SF Mono frame indices.
+/// - Single Primary CTA Hierarchy: `洗三版大片` in refined obsidian glass with `1.0pt` brass hairline;
+///   bottom dock `保存精选到相册` / `完成收工` in satin Champagne Brass (`brassSheen`) — ZERO neon-green fills!
+/// - Honest partial-save `savedIDs` tracking, post-save Quick Film Look re-save in-place, `@GestureState`
+///   `按住看原图`, tap-to-zoom fullscreen lightbox, and native `ShareLink`.
 @MainActor
 public struct AgentShootSummarySheet: View {
     public let snapshot: AgentSessionSnapshot
@@ -36,7 +35,7 @@ public struct AgentShootSummarySheet: View {
     @State internal var fullscreenZoomImage: IdentifiableZoomImage?
     @GestureState internal var isComparingOriginal: Bool = false
 
-    internal let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
+    internal let opticalJade = FuguangColor.opticalJade
 
     public init(
         snapshot: AgentSessionSnapshot,
@@ -98,41 +97,43 @@ public struct AgentShootSummarySheet: View {
     public var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let heroPhotoHeight = min(max(geo.size.height * 0.44, 310), 420)
+                let heroPhotoHeight = min(max(geo.size.height * 0.46, 320), 436)
 
                 ZStack {
-                    Color(white: 0.05).ignoresSafeArea()
+                    FuguangColor.obsidianCanvas.ignoresSafeArea()
 
                     VStack(spacing: 0) {
                         ScrollView {
                             VStack(spacing: 12) {
-                                wrapSummaryHeader
+                                editorialHeaderStrip
 
                                 if let toast = saveToastMessage, !toast.isEmpty {
                                     HStack(spacing: 6) {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption.weight(.bold))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(opticalJade)
                                         Text(toast)
-                                            .font(.caption.weight(.bold))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(FuguangColor.ivoryShutter)
                                     }
-                                    .foregroundStyle(.black)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
-                                    .background(emerald, in: Capsule())
+                                    .fuguangGlassCapsule(accent: opticalJade, strokeWidth: FuguangMetric.hairline)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                                 }
 
                                 if let warning = saveWarningMessage, !warning.isEmpty {
                                     HStack(spacing: 6) {
                                         Image(systemName: "exclamationmark.triangle.fill")
-                                            .font(.caption.weight(.bold))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(FuguangColor.opticalAmber)
                                         Text(warning)
                                             .font(.caption.weight(.semibold))
+                                            .foregroundStyle(FuguangColor.ivoryShutter)
                                     }
-                                    .foregroundStyle(.black)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
-                                    .background(Color.orange, in: Capsule())
+                                    .fuguangGlassCapsule(accent: FuguangColor.opticalAmber, strokeWidth: FuguangMetric.hairline)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                                 }
 
@@ -147,7 +148,7 @@ public struct AgentShootSummarySheet: View {
                                 }
                             }
                             .padding(.horizontal, 16)
-                            .padding(.top, 8)
+                            .padding(.top, 6)
                             .padding(.bottom, 18)
                         }
 
@@ -162,7 +163,7 @@ public struct AgentShootSummarySheet: View {
                     Button("关闭") {
                         dismiss()
                     }
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.88))
                 }
             }
             .alert("需要相册保存权限", isPresented: $showPhotosPermissionAlert) {
@@ -182,73 +183,62 @@ public struct AgentShootSummarySheet: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Honest Wrap Header (Zero Contradictory Claims, Zero Empty 0/3 Plan Noise)
+    // MARK: - Borderless Editorial Header Strip (Reclaims Vertical Space for the Photograph)
 
-    private var wrapSummaryHeader: some View {
+    private var editorialHeaderStrip: some View {
         let hasShots = !winningShots.isEmpty
         let savedCount = savedShotIDs.count
         let keptCount = keptShotIDs.count
-        let badgeIcon = !hasShots
-            ? "photo.on.rectangle"
-            : (savedCount > 0 && selectedUnsavedShots.isEmpty ? "checkmark.circle.fill" : "sparkles")
-        let badgeColor = !hasShots
-            ? Color.white.opacity(0.68)
-            : (savedCount > 0 && selectedUnsavedShots.isEmpty ? emerald : Color("AccentColor"))
-        let badgeText: String = {
+        let statusAccent = !hasShots
+            ? Color.white.opacity(0.55)
+            : (savedCount > 0 && selectedUnsavedShots.isEmpty ? opticalJade : FuguangColor.brassGold)
+        let statusText: String = {
             guard hasShots else { return "暂未拍到成片" }
             if savedCount > 0 && selectedUnsavedShots.isEmpty {
-                return "✓ 已存 \(savedCount) 张精选，未污染相册"
+                return "已存 \(savedCount) 张精选，未污染相册"
             }
-            return "挑出 \(winningShots.count) 张精选 · 仅保存你选中的 \(keptCount) 张"
+            return "精选 \(winningShots.count) 张 · 仅保存你选中的 \(keptCount) 张"
         }()
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: badgeIcon)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(badgeColor)
-                Text(badgeText)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(badgeColor)
+                Circle()
+                    .fill(statusAccent)
+                    .frame(width: 5, height: 5)
+                Text(statusText)
+                    .font(FuguangFont.microLabel)
+                    .tracking(0.3)
+                    .foregroundStyle(statusAccent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
-                Text("共拍 \(snapshot.capturedCount) 张")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.68))
+                Text("TOTAL \(String(format: "%02d", snapshot.capturedCount))")
+                    .font(FuguangFont.opticalReadout(size: 10.5, weight: .medium))
+                    .tracking(0.6)
+                    .foregroundStyle(.white.opacity(0.50))
             }
 
             if let wrap = snapshot.wrapSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !wrap.isEmpty {
                 Text(wrap)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.84))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if let plan = snapshot.shootPlan, plan.totalCount > 0, plan.passedCount > 0 {
-                HStack(spacing: 6) {
-                    Image(systemName: "checklist")
-                        .font(.caption2)
-                        .foregroundStyle(emerald)
-                    Text("拍摄计划：\(plan.passedCount)/\(plan.totalCount) 达标")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.78))
-                }
+                Text("拍摄计划 \(plan.passedCount)/\(plan.totalCount) 达标")
+                    .font(FuguangFont.opticalReadout(size: 10.5, weight: .medium))
+                    .foregroundStyle(opticalJade.opacity(0.86))
             }
         }
-        .padding(12)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
-        )
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
     }
 
-    // MARK: - Unobstructed Hero Photo Pager + External Controls (Zero UIPageControl Overlap!)
+    // MARK: - Unobstructed Museum Hero Photo Pager + External Controls (Zero UIPageControl Overlap!)
 
     private func winnersHeroStage(photoHeight: CGFloat) -> some View {
         VStack(spacing: 10) {
-            // Pure unobstructed >=310pt photo pager (NO UIPageControl overlay!)
             TabView(selection: Binding(
                 get: { selectedWinnerID ?? winningShots.first?.shotID ?? "" },
                 set: { selectedWinnerID = $0 }
@@ -262,47 +252,47 @@ public struct AgentShootSummarySheet: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: photoHeight)
 
-            // Clean custom page selector pills when > 1 winner
+            // Hairline obsidian-brass page index selector (NO solid yellow fill!)
             if winningShots.count > 1 {
                 HStack(spacing: 8) {
                     ForEach(Array(winningShots.enumerated()), id: \.element.shotID) { idx, shot in
                         let isCurrent = (selectedWinnerID ?? winningShots.first?.shotID) == shot.shotID
                         Button {
-                            withAnimation(.snappy(duration: 0.22)) {
+                            withAnimation(FuguangMotion.opticalSnap) {
                                 selectedWinnerID = shot.shotID
                             }
                         } label: {
-                            Text("0\(idx + 1)")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(isCurrent ? .black : .white.opacity(0.76))
+                            Text(String(format: "%02d", idx + 1))
+                                .font(FuguangFont.opticalReadout(size: 11, weight: isCurrent ? .bold : .medium))
+                                .tracking(0.6)
+                                .foregroundStyle(isCurrent ? FuguangColor.brassGold : Color.white.opacity(0.58))
                                 .padding(.horizontal, 12)
-                                .frame(minHeight: 30)
-                                .background(
-                                    isCurrent ? Color("AccentColor") : Color.white.opacity(0.10),
-                                    in: Capsule()
+                                .frame(height: 30)
+                                .fuguangGlassCapsule(
+                                    accent: isCurrent ? FuguangColor.brassGold : nil,
+                                    strokeWidth: isCurrent ? FuguangMetric.activeStroke : FuguangMetric.hairline
                                 )
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FuguangTactileButtonStyle())
                     }
                 }
             }
 
-            // Active shot's honest critic verdict, 1-tap quick film look strip & consumer actions BELOW pager!
             if let activeShot = selectedWinnerShot {
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     honestCriticVerdictView(for: activeShot)
                         .padding(.horizontal, 12)
                         .padding(.top, 10)
 
                     quickFilmLookStrip(for: activeShot)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 4)
                 }
-                .background(Color(red: 0.11, green: 0.11, blue: 0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(FuguangColor.obsidianSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7)
+                        .strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline)
                 )
 
                 perShotActionBar(for: activeShot)
@@ -310,6 +300,7 @@ public struct AgentShootSummarySheet: View {
         }
     }
 
+    /// Museum archival mat (`outer 20` -> `pad 8` -> `mat 12` -> `printCorner 4`).
     private func winnerHeroPhotoCard(shot: CapturedAgentShot, index: Int, total: Int) -> some View {
         let isKept = keptShotIDs.contains(shot.shotID)
         let isSaved = savedShotIDs.contains(shot.shotID)
@@ -319,19 +310,22 @@ public struct AgentShootSummarySheet: View {
         let shownImage = (isComparingOriginal && originalImage != nil) ? originalImage : gradedImage
 
         return VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Text("精选 \(index + 1)/\(total)")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(Color("AccentColor"))
+            HStack(spacing: 8) {
+                Text(String(format: "%02d / %02d", index + 1, total))
+                    .font(FuguangFont.opticalReadout(size: 11, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(FuguangColor.brassGold)
 
                 if let score = shot.criticScore, score > 0 {
                     let outOfTen = score > 10 ? max(1, min(10, Int((Double(score) / 10.0).rounded()))) : score
+                    let stampAccent = outOfTen >= 7 ? opticalJade : FuguangColor.brassGold
                     Text("\(outOfTen)/10")
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.black)
+                        .font(FuguangFont.opticalReadout(size: 10.5, weight: .semibold))
+                        .foregroundStyle(stampAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(outOfTen >= 7 ? emerald : Color("AccentColor"), in: Capsule())
+                        .background(stampAccent.opacity(0.12), in: Capsule())
+                        .overlay(Capsule().strokeBorder(stampAccent.opacity(0.50), lineWidth: FuguangMetric.hairline))
                 }
 
                 Spacer(minLength: 4)
@@ -346,74 +340,83 @@ public struct AgentShootSummarySheet: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isSaved ? "checkmark.circle.fill" : (isKept ? "checkmark.circle.fill" : "circle"))
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 12.5, weight: .semibold))
                         Text(isSaved ? "已存相册" : (isKept ? "已选保存" : "不保存"))
-                            .font(.caption2.weight(.bold))
+                            .font(FuguangFont.microLabel)
                     }
-                    .foregroundStyle(isSaved ? emerald : (isKept ? Color("AccentColor") : .white.opacity(0.62)))
+                    .foregroundStyle(isSaved ? opticalJade : (isKept ? FuguangColor.brassGold : Color.white.opacity(0.56)))
                     .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .frame(height: 30)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            (isSaved ? opticalJade : (isKept ? FuguangColor.brassGold : Color.white)).opacity(0.28),
+                            lineWidth: FuguangMetric.hairline
+                        )
+                    )
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .disabled(isSaved)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 2)
+            .padding(.horizontal, 6)
 
+            // Concentric archival print mat (`cardInner = 12`, photo `printCorner = 4`)
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: FuguangMetric.cardInner, style: .continuous)
                     .fill(Color.black)
 
                 if let img = shownImage {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .padding(4)
+                        .clipShape(RoundedRectangle(cornerRadius: FuguangMetric.printCorner, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: FuguangMetric.printCorner, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.08), lineWidth: FuguangMetric.hairline)
+                        )
+                        .padding(6)
                         .onTapGesture {
                             fullscreenZoomImage = IdentifiableZoomImage(
                                 image: img,
-                                title: "精选 \(index + 1)/\(total)"
+                                title: String(format: "%02d / %02d", index + 1, total)
                             )
                         }
                 } else {
                     VStack(spacing: 6) {
                         Image(systemName: "photo")
                             .font(.title2)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(.white.opacity(0.35))
                         Text("暂未生成预览")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.white.opacity(0.50))
                     }
                 }
 
                 if isRenderingLook {
                     ProgressView()
-                        .tint(Color("AccentColor"))
+                        .tint(FuguangColor.brassGold)
                         .padding(10)
-                        .background(.black.opacity(0.70), in: Circle())
+                        .fuguangGlassCircle(size: 40)
                 }
 
                 VStack {
                     HStack {
                         if isComparingOriginal {
                             Text("原图")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.black)
+                                .font(FuguangFont.microLabel)
+                                .foregroundStyle(FuguangColor.brassGold)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color("AccentColor"), in: Capsule())
+                                .padding(.vertical, 5)
+                                .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.activeStroke)
                         }
                         Spacer()
                         if shownImage != nil {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.88))
-                                .padding(7)
-                                .background(Color.black.opacity(0.68), in: Circle())
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.85))
+                                .fuguangGlassCircle(size: 28)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -423,18 +426,17 @@ public struct AgentShootSummarySheet: View {
                             Spacer()
                             HStack(spacing: 4) {
                                 Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 11, weight: .medium))
                                 Text("按住看原图")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(FuguangFont.microLabel)
                             }
-                            .foregroundStyle(isComparingOriginal ? .black : .white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                isComparingOriginal ? Color("AccentColor") : Color.black.opacity(0.78),
-                                in: Capsule()
+                            .foregroundStyle(isComparingOriginal ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
+                            .padding(.horizontal, 11)
+                            .frame(height: 32)
+                            .fuguangGlassCapsule(
+                                accent: isComparingOriginal ? FuguangColor.brassGold : nil,
+                                strokeWidth: isComparingOriginal ? FuguangMetric.activeStroke : FuguangMetric.hairline
                             )
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                             .gesture(
@@ -449,17 +451,17 @@ public struct AgentShootSummarySheet: View {
                 .padding(8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
         }
+        .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.11, green: 0.11, blue: 0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(FuguangColor.obsidianSurface, in: RoundedRectangle(cornerRadius: FuguangMetric.cardOuter, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: FuguangMetric.cardOuter, style: .continuous)
+                .strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline)
         )
     }
 
+    /// Refined Secondary Actions Row (`洗三版大片` in obsidian glass + 1pt brass hairline, `精修`, `ShareLink`).
     private func perShotActionBar(for shot: CapturedAgentShot) -> some View {
         let activeRecipe = customLookRecipes[shot.shotID] ?? shot.recipe
         let gradedImage = displayUIImage(for: shot)
@@ -470,35 +472,33 @@ public struct AgentShootSummarySheet: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles.rectangle.stack.fill")
-                        .font(.subheadline.weight(.bold))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FuguangColor.brassGold)
                     Text("洗三版大片")
-                        .font(.subheadline.weight(.heavy))
+                        .font(.subheadline.weight(.semibold))
+                        .tracking(0.3)
+                        .foregroundStyle(FuguangColor.ivoryShutter)
                         .lineLimit(1)
                 }
-                .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 46)
-                .background(Color("AccentColor"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .fuguangGlassCard(cornerRadius: 14, accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.activeStroke)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
 
             Button {
                 onOpenInDarkroom(shot, activeRecipe, false)
             } label: {
                 Text("精修")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 46)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                    )
+                    .fuguangGlassCard(cornerRadius: 14)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
 
             if let shareImg = gradedImage {
                 ShareLink(
@@ -506,14 +506,10 @@ public struct AgentShootSummarySheet: View {
                     preview: SharePreview("扶光 AI 摄影师成片", image: Image(uiImage: shareImg))
                 ) {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
                         .frame(width: 48, height: 46)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                        )
+                        .fuguangGlassCard(cornerRadius: 14)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("分享这张照片")
@@ -521,7 +517,7 @@ public struct AgentShootSummarySheet: View {
         }
     }
 
-    // MARK: - Bottom Action Dock (Honest Winner-Only Photos Save + Retake)
+    // MARK: - Bottom Action Dock (Single Luxury Satin-Brass Primary CTA!)
 
     private var bottomActionDock: some View {
         let unsaved = selectedUnsavedShots
@@ -531,22 +527,18 @@ public struct AgentShootSummarySheet: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.subheadline.weight(.bold))
+                        .font(.subheadline.weight(.semibold))
                     Text("继续补拍")
-                        .font(.subheadline.weight(.bold))
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(FuguangColor.ivoryShutter)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 48)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                )
+                .fuguangGlassCard(cornerRadius: 14)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
             .disabled(isSavingToPhotos)
 
             if !unsaved.isEmpty {
@@ -557,23 +549,35 @@ public struct AgentShootSummarySheet: View {
                         if isSavingToPhotos {
                             ProgressView()
                                 .scaleEffect(0.85)
-                                .tint(.black)
+                                .tint(FuguangColor.obsidianCanvas)
                         } else {
                             Image(systemName: "square.and.arrow.down.fill")
-                                .font(.subheadline.weight(.bold))
+                                .font(.subheadline.weight(.semibold))
                         }
                         Text("保存精选到相册 (\(unsaved.count)张)")
-                            .font(.subheadline.weight(.heavy))
+                            .font(.subheadline.weight(.bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
-                    .foregroundStyle(.black)
+                    .foregroundStyle(FuguangColor.obsidianCanvas)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 48)
-                    .background(emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(FuguangColor.brassSheen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: FuguangMetric.hairline
+                            )
+                    )
+                    .shadow(color: FuguangColor.brassGold.opacity(0.22), radius: 10, y: 3)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .disabled(isSavingToPhotos)
             } else {
                 Button {
@@ -581,22 +585,38 @@ public struct AgentShootSummarySheet: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.bold))
+                            .font(.subheadline.weight(.semibold))
                         Text("完成收工")
-                            .font(.subheadline.weight(.heavy))
+                            .font(.subheadline.weight(.bold))
                     }
-                    .foregroundStyle(.black)
+                    .foregroundStyle(FuguangColor.obsidianCanvas)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 48)
-                    .background(emerald, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(FuguangColor.brassSheen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: FuguangMetric.hairline
+                            )
+                    )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Color(white: 0.08))
+        .background(FuguangColor.obsidianSurface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: FuguangMetric.hairline)
+        }
     }
 
     internal func saveChosenWinnersToPhotos(_ shots: [CapturedAgentShot]) async {
@@ -611,7 +631,6 @@ public struct AgentShootSummarySheet: View {
             return
         }
 
-        // Insert ONLY the actually persisted shotIDs (never falsely mark failed shots as saved!)
         savedShotIDs.formUnion(result.savedIDs)
 
         let savedNow = result.savedIDs.count
@@ -619,12 +638,12 @@ public struct AgentShootSummarySheet: View {
         if savedNow > 0 {
             FuguangHapticsEngine.shared.playShutterMechanicalRelease()
         }
-        withAnimation(.snappy(duration: 0.2)) {
+        withAnimation(FuguangMotion.opticalSnap) {
             if failedCount == 0 && savedNow > 0 {
-                saveToastMessage = "✓ 已存 \(savedNow) 张精选，未污染相册"
+                saveToastMessage = "已存 \(savedNow) 张精选，未污染相册"
                 saveWarningMessage = nil
             } else if savedNow > 0 {
-                saveToastMessage = "✓ 已存 \(savedNow) 张精选"
+                saveToastMessage = "已存 \(savedNow) 张精选"
                 saveWarningMessage = "另有 \(failedCount) 张保存失败，可点下方重试"
             } else {
                 saveToastMessage = nil

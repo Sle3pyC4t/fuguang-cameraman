@@ -7,20 +7,53 @@ import SwiftUI
 
 extension DarkroomScreen {
 
-    // MARK: - 3-Tab Selector
+    // MARK: - Custom 3-Tab Architectural Rail (Animated 1.5pt Brass Underline)
 
     internal var tabSelectorBar: some View {
-        HStack {
-            Picker("修图模式", selection: $selectedTab) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 ForEach(BottomTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    let isSelected = (selectedTab == tab)
+                    Button {
+                        FuguangHapticsEngine.shared.playFilmRollDetent()
+                        withAnimation(FuguangMotion.opticalSnap) {
+                            selectedTab = tab
+                        }
+                    } label: {
+                        VStack(spacing: 7) {
+                            Text(tab.rawValue)
+                                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                .tracking(0.4)
+                                .foregroundStyle(isSelected ? FuguangColor.brassGold : Color.white.opacity(0.54))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+
+                            ZStack {
+                                Rectangle()
+                                    .fill(Color.clear)
+                                    .frame(height: 1.5)
+                                if isSelected {
+                                    Capsule()
+                                        .fill(FuguangColor.brassGold)
+                                        .frame(width: 28, height: 1.5)
+                                        .matchedGeometryEffect(id: "darkroomActiveTab", in: darkroomTabNamespace)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FuguangTactileButtonStyle())
                 }
             }
-            .pickerStyle(.segmented)
+            .padding(.horizontal, 10)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: FuguangMetric.hairline)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color(white: 0.08))
+        .background(FuguangColor.obsidianSurface)
     }
 
     // MARK: - Tab 1: 滤镜 (V3.0 Hero `✦ 一拍三境` + 1-Tap Film Rolls + Intensity)
@@ -28,7 +61,7 @@ extension DarkroomScreen {
     internal var filtersTabPanel: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 12) {
-                // V3.0 Hero Row: Glowing `✦ 一拍三境` ("洗出 3 张大师成片") + quick `对话微调` / `还原原图`
+                // V5.3 Obsidian-Brass Signature Card: `一拍三境` (no duplicate ✦ glyph!) + `说句话修` / `原图`
                 HStack(spacing: 8) {
                     Button {
                         if let cached = viewModel.contactSheetResult, !cached.variants.isEmpty, viewModel.contactSheetImages.count == cached.variants.count {
@@ -37,38 +70,52 @@ extension DarkroomScreen {
                             Task { await generateAndPresentMasterContactSheet() }
                         }
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 9) {
                             if viewModel.isGeneratingContactSheet {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(.black)
+                                    .tint(FuguangColor.brassGold)
                             } else {
                                 Image(systemName: "sparkles.rectangle.stack.fill")
-                                    .font(.subheadline.weight(.bold))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(FuguangColor.brassGold)
                             }
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("✦ 一拍三境")
-                                    .font(.subheadline.weight(.heavy))
+                                Text("一拍三境")
+                                    .font(.subheadline.weight(.semibold))
+                                    .tracking(0.4)
+                                    .foregroundStyle(FuguangColor.ivoryShutter)
                                 Text(viewModel.contactSheetResult != nil ? "查看 3 张大师印相灯箱" : "洗出 3 张大师成片")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .opacity(0.78)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(FuguangColor.brassGold.opacity(0.82))
                             }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(FuguangColor.brassGold.opacity(0.75))
                         }
-                        .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .background(
-                            LinearGradient(
-                                colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color(red: 0.078, green: 0.078, blue: 0.094))
+                                RadialGradient(
+                                    colors: [FuguangColor.brassGold.opacity(0.14), Color.clear],
+                                    center: .leading,
+                                    startRadius: 4,
+                                    endRadius: 130
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
                         )
-                        .shadow(color: Color("AccentColor").opacity(0.32), radius: 7, y: 2)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(FuguangColor.accentHairline(FuguangColor.brassGold), lineWidth: 0.8)
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                     .disabled(viewModel.isGeneratingContactSheet || viewModel.isGeneratingAI)
 
                     Button {
@@ -226,32 +273,47 @@ extension DarkroomScreen {
                             HStack(spacing: 12) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color.black.opacity(0.18))
+                                        .fill(FuguangColor.brassGold.opacity(0.14))
                                         .frame(width: 44, height: 44)
                                     if viewModel.isGeneratingContactSheet {
-                                        ProgressView().tint(.black)
+                                        ProgressView().tint(FuguangColor.brassGold)
                                     } else {
                                         Image(systemName: "sparkles.rectangle.stack.fill")
-                                            .font(.title3.weight(.bold))
-                                            .foregroundStyle(.black)
+                                            .font(.title3.weight(.semibold))
+                                            .foregroundStyle(FuguangColor.brassGold)
                                     }
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("✦ 一拍三境 · 洗出 3 张大师成片")
-                                        .font(.subheadline.weight(.heavy))
-                                        .foregroundStyle(.black)
+                                    Text("一拍三境 · 洗出 3 张大师成片")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(FuguangColor.ivoryShutter)
                                     Text("自动给出 3 种截然不同的电影构图与胶片味道，一眼挑中绝片")
                                         .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.black.opacity(0.75))
+                                        .foregroundStyle(.white.opacity(0.68))
                                         .lineLimit(2)
                                 }
                                 Spacer(minLength: 0)
                             }
                             .padding(12)
-                            .background(Color("AccentColor"), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .shadow(color: Color("AccentColor").opacity(0.30), radius: 8, y: 2)
+                            .background(
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(Color(red: 0.078, green: 0.078, blue: 0.094))
+                                    RadialGradient(
+                                        colors: [FuguangColor.brassGold.opacity(0.14), Color.clear],
+                                        center: .leading,
+                                        startRadius: 6,
+                                        endRadius: 160
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                }
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(FuguangColor.accentHairline(FuguangColor.brassGold), lineWidth: 0.8)
+                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FuguangTactileButtonStyle())
                         .disabled(viewModel.isGeneratingContactSheet || viewModel.isGeneratingAI)
 
                         // Quick edit capsules + compact `微调` composer toggle

@@ -123,30 +123,25 @@ public struct VoiceCommandBar: View {
                         } label: {
                             Label("立即执行", systemImage: "paperplane.fill")
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(.black)
+                                .foregroundStyle(FuguangColor.obsidianCanvas)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 10)
-                                .background(Color("AccentColor"), in: Capsule())
+                                .background(FuguangColor.brassSheen, in: Capsule())
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FuguangTactileButtonStyle())
                     }
                 }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(
-                    recognizer.isListening ? Color("AccentColor").opacity(0.75) : Color.white.opacity(0.18),
-                    lineWidth: 1.0
-                )
+        .fuguangGlassCard(
+            cornerRadius: FuguangMetric.cardOuter,
+            accent: recognizer.isListening ? FuguangColor.brassGold : nil,
+            strokeWidth: recognizer.isListening ? FuguangMetric.activeStroke : FuguangMetric.hairline
         )
-        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
     }
 
     private var statusPromptText: String {

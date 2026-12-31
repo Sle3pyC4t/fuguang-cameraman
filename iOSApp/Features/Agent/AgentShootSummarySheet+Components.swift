@@ -63,11 +63,11 @@ extension AgentShootSummarySheet {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: shot.verdictPassed == true ? "checkmark.seal.fill" : (shot.verdictPassed == false ? "exclamationmark.circle.fill" : "camera.aperture"))
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(shot.verdictPassed == true ? emerald : Color("AccentColor"))
-                Text(reason.isEmpty ? "已拍好，点照片可双指放大检查细节" : reason)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(shot.verdictPassed == true ? opticalJade : FuguangColor.brassGold)
+                Text(reason.isEmpty ? "已拍好，点照片可双指放大检查细节" : reason)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.90))
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
@@ -78,10 +78,10 @@ extension AgentShootSummarySheet {
                         ForEach(shot.criticIssues.prefix(3), id: \.self) { issue in
                             Text("建议：\(issue)")
                                 .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.orange.opacity(0.92))
+                                .foregroundStyle(FuguangColor.opticalAmber)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.orange.opacity(0.14), in: Capsule())
+                                .background(FuguangColor.opticalAmber.opacity(0.12), in: Capsule())
                         }
                     }
                 }
@@ -110,18 +110,19 @@ extension AgentShootSummarySheet {
                         applyQuickFilmLook(option, to: shot)
                     } label: {
                         Text(option.label)
-                            .font(.caption.weight(isSelected ? .bold : .semibold))
-                            .foregroundStyle(isSelected ? .black : .white.opacity(0.84))
-                            .padding(.horizontal, 11)
-                            .frame(minHeight: 34)
-                            .background(
-                                isSelected ? Color("AccentColor") : Color.white.opacity(0.10),
-                                in: Capsule()
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .tracking(0.2)
+                            .foregroundStyle(isSelected ? FuguangColor.brassGold : FuguangColor.ivoryShutter.opacity(0.76))
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .fuguangGlassCapsule(
+                                accent: isSelected ? FuguangColor.brassGold : nil,
+                                strokeWidth: isSelected ? FuguangMetric.activeStroke : FuguangMetric.hairline
                             )
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                 }
             }
             .padding(.horizontal, 10)
@@ -208,17 +209,18 @@ extension AgentShootSummarySheet {
                             }
                         } label: {
                             Text(isKept ? "已选" : "挑回")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(isKept ? .black : .white.opacity(0.88))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isKept ? opticalJade : FuguangColor.ivoryShutter.opacity(0.86))
                                 .padding(.horizontal, 12)
-                                .frame(minHeight: 44)
-                                .background(
-                                    isKept ? emerald : Color.white.opacity(0.12),
-                                    in: Capsule()
+                                .frame(height: 32)
+                                .fuguangGlassCapsule(
+                                    accent: isKept ? opticalJade : nil,
+                                    strokeWidth: isKept ? FuguangMetric.activeStroke : FuguangMetric.hairline
                                 )
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FuguangTactileButtonStyle())
                     }
                     .padding(10)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

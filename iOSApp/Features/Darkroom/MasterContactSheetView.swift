@@ -60,39 +60,44 @@ public struct MasterContactSheetView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                // Darkroom lightbox charcoal backdrop
-                Color(white: 0.05).ignoresSafeArea()
+                // Darkroom archival obsidian backdrop
+                FuguangColor.obsidianCanvas.ignoresSafeArea()
 
                 VStack(spacing: 12) {
                     if !curatorNote.isEmpty {
                         HStack(spacing: 7) {
                             Image(systemName: "sparkles")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color("AccentColor"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(FuguangColor.brassGold)
                             Text(curatorNote)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.84))
+                                .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.84))
                                 .lineLimit(2)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(FuguangColor.obsidianSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                                .strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline)
                         )
                         .padding(.horizontal, 16)
                     }
 
                     if let feedbackToast, !feedbackToast.isEmpty {
-                        Text(feedbackToast)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(Color(red: 0.28, green: 0.90, blue: 0.56), in: Capsule())
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(FuguangColor.opticalJade)
+                            Text(feedbackToast)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(FuguangColor.ivoryShutter)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .fuguangGlassCapsule(accent: FuguangColor.opticalJade, strokeWidth: FuguangMetric.hairline)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     if let errorMessage, !errorMessage.isEmpty {
@@ -150,32 +155,33 @@ public struct MasterContactSheetView: View {
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
 
-                        // Tactile film-frame selector strip
+                        // Tactile hairline obsidian-brass film-frame index strip
                         HStack(spacing: 10) {
                             ForEach(Array(variants.enumerated()), id: \.element.id) { idx, variant in
                                 let isCurrent = (selectedVariantID ?? variants.first?.id) == variant.id
                                 Button {
-                                    withAnimation(.snappy(duration: 0.24)) {
+                                    withAnimation(FuguangMotion.opticalSnap) {
                                         selectedVariantID = variant.id
                                     }
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Text("0\(idx + 1)")
-                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        Text(String(format: "%02d", idx + 1))
+                                            .font(FuguangFont.opticalReadout(size: 10.5, weight: isCurrent ? .bold : .medium))
                                         Text(variant.aspectBadge)
-                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .font(FuguangFont.opticalReadout(size: 10.5, weight: .medium))
                                     }
-                                    .foregroundStyle(isCurrent ? .black : .white.opacity(0.74))
+                                    .tracking(0.5)
+                                    .foregroundStyle(isCurrent ? FuguangColor.brassGold : Color.white.opacity(0.62))
                                     .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        isCurrent ? Color("AccentColor") : Color.white.opacity(0.10),
-                                        in: Capsule()
+                                    .frame(height: 32)
+                                    .fuguangGlassCapsule(
+                                        accent: isCurrent ? FuguangColor.brassGold : nil,
+                                        strokeWidth: isCurrent ? FuguangMetric.activeStroke : FuguangMetric.hairline
                                     )
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FuguangTactileButtonStyle())
                             }
                         }
                         .padding(.bottom, 10)
@@ -224,142 +230,155 @@ public struct MasterContactSheetView: View {
 
     private func masterPrintCard(variant: MasterPrintVariant, index: Int, total: Int) -> some View {
         VStack(spacing: 12) {
-            // Matted archival print container
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color(red: 0.10, green: 0.10, blue: 0.105))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-                    )
+            // Concentric archival print container (`outer 20` -> `pad 8` -> `mat 12` -> `print 3pt`)
+            VStack(spacing: 8) {
+                HStack {
+                    Text(String(format: "FUGUANG · MASTER PRINT · %02d/%02d", index + 1, total))
+                        .font(FuguangFont.opticalReadout(size: 9.5, weight: .semibold))
+                        .tracking(1.2)
+                        .foregroundStyle(FuguangColor.brassGold.opacity(0.88))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(variant.aspectBadge)
+                        .font(FuguangFont.opticalReadout(size: 10, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.84))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .overlay(Capsule().strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline))
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
 
-                VStack(spacing: 8) {
-                    // Subtle contact-sheet header perforation strip
-                    HStack {
-                        Text("扶光 FUGUANG · MASTER PRINT · 0\(index + 1)/0\(total)")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color("AccentColor").opacity(0.85))
-                        Spacer()
-                        Text(variant.aspectBadge)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.86))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.12), in: Capsule())
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
+                // Concentric matted print canvas with @GestureState Hold-to-Compare original
+                ZStack {
+                    RoundedRectangle(cornerRadius: FuguangMetric.cardInner, style: .continuous)
+                        .fill(Color.black)
 
-                    // Matted print canvas with @GestureState Hold-to-Compare original
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.black)
+                    let shownImage: UIImage? = (isComparingOriginal && originalPreviewImage != nil)
+                        ? originalPreviewImage
+                        : renderedImages[variant.id]
 
-                        let shownImage: UIImage? = (isComparingOriginal && originalPreviewImage != nil)
-                            ? originalPreviewImage
-                            : renderedImages[variant.id]
-
-                        if let image = shownImage {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .padding(8)
-                                .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
-                        } else {
-                            VStack(spacing: 8) {
-                                ProgressView()
-                                    .tint(Color("AccentColor"))
-                                Text("暗房显影中…")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.65))
-                            }
+                    if let image = shownImage {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.08), lineWidth: FuguangMetric.hairline)
+                            )
+                            .padding(8)
+                            .shadow(color: .black.opacity(0.65), radius: 10, y: 4)
+                    } else {
+                        VStack(spacing: 8) {
+                            ProgressView()
+                                .tint(FuguangColor.brassGold)
+                            Text("暗房显影中…")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.65))
                         }
+                    }
 
-                        if originalPreviewImage != nil && renderedImages[variant.id] != nil {
-                            VStack {
-                                HStack {
-                                    if isComparingOriginal {
-                                        Text("原图")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(.black)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(Color("AccentColor"), in: Capsule())
-                                    }
-                                    Spacer()
+                    if originalPreviewImage != nil && renderedImages[variant.id] != nil {
+                        VStack {
+                            HStack {
+                                if isComparingOriginal {
+                                    Text("原图")
+                                        .font(FuguangFont.microLabel)
+                                        .foregroundStyle(FuguangColor.brassGold)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.activeStroke)
                                 }
                                 Spacer()
-                                HStack {
-                                    Spacer()
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
-                                            .font(.system(size: 11, weight: .semibold))
-                                        Text("按住看原图")
-                                            .font(.caption2.weight(.semibold))
-                                    }
-                                    .foregroundStyle(isComparingOriginal ? .black : .white)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isComparingOriginal ? Color("AccentColor") : Color.black.opacity(0.76),
-                                        in: Capsule()
-                                    )
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                                    .gesture(
-                                        DragGesture(minimumDistance: 0)
-                                            .updating($isComparingOriginal) { _, state, _ in
-                                                state = true
-                                            }
-                                    )
-                                }
                             }
-                            .padding(10)
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                HStack(spacing: 4) {
+                                    Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
+                                        .font(.system(size: 11, weight: .medium))
+                                    Text("按住看原图")
+                                        .font(FuguangFont.microLabel)
+                                }
+                                .foregroundStyle(isComparingOriginal ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
+                                .padding(.horizontal, 11)
+                                .frame(height: 32)
+                                .fuguangGlassCapsule(
+                                    accent: isComparingOriginal ? FuguangColor.brassGold : nil,
+                                    strokeWidth: isComparingOriginal ? FuguangMetric.activeStroke : FuguangMetric.hairline
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .updating($isComparingOriginal) { _, state, _ in
+                                            state = true
+                                        }
+                                )
+                            }
                         }
+                        .padding(8)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 10)
-
-                    // Poetic title & subtitle
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(variant.title)
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        if !variant.subtitle.isEmpty {
-                            Text(variant.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.72))
-                                .lineLimit(2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Action row: `选用此境` + `无损保存` + 1-Tap `ShareLink`
+                // Poetic title & subtitle
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(variant.title)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
+                        .lineLimit(1)
+                    if !variant.subtitle.isEmpty {
+                        Text(variant.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(FuguangColor.obsidianSurface, in: RoundedRectangle(cornerRadius: FuguangMetric.cardOuter, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FuguangMetric.cardOuter, style: .continuous)
+                    .strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline)
+            )
+
+            // Action row: Satin-Brass `选用此境` + Obsidian Glass `保存` + `ShareLink`
             HStack(spacing: 8) {
                 Button {
                     onSelectVariant(variant)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.bold))
+                            .font(.subheadline.weight(.semibold))
                         Text("选用此境")
                             .font(.subheadline.weight(.bold))
                     }
-                    .foregroundStyle(.black)
+                    .foregroundStyle(FuguangColor.obsidianCanvas)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 46)
-                    .background(Color("AccentColor"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(FuguangColor.brassSheen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: FuguangMetric.hairline
+                            )
+                    )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .disabled(isExporting)
 
                 Button {
@@ -369,25 +388,21 @@ public struct MasterContactSheetView: View {
                         if isExporting {
                             ProgressView()
                                 .scaleEffect(0.8)
-                                .tint(.white)
+                                .tint(FuguangColor.ivoryShutter)
                         } else {
                             Image(systemName: "square.and.arrow.down")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                         }
                         Text("保存")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 46)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9)
-                    )
+                    .fuguangGlassCard(cornerRadius: 14)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .disabled(isExporting)
 
                 if let rendered = renderedImages[variant.id] {
@@ -396,14 +411,10 @@ public struct MasterContactSheetView: View {
                         preview: SharePreview("扶光 · \(variant.title)", image: Image(uiImage: rendered))
                     ) {
                         Image(systemName: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(FuguangColor.ivoryShutter)
                             .frame(width: 48, height: 46)
-                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.9)
-                            )
+                            .fuguangGlassCard(cornerRadius: 14)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("分享这张大片")

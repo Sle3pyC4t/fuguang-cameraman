@@ -391,12 +391,12 @@ extension ViewfinderScreen {
                 exposureSunBar(normalizedEV: normalizedEV)
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color.black.opacity(0.65), lineWidth: 3.0)
-                    .frame(width: 66, height: 66)
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color("AccentColor"), lineWidth: 1.6)
-                    .frame(width: 66, height: 66)
+                LeicaFocusBracketsShape(cornerLength: 13)
+                    .stroke(Color.black.opacity(0.55), style: StrokeStyle(lineWidth: 2.2, lineCap: .square))
+                    .frame(width: 64, height: 64)
+                LeicaFocusBracketsShape(cornerLength: 13)
+                    .stroke(FuguangColor.brassGold, style: StrokeStyle(lineWidth: FuguangMetric.activeStroke, lineCap: .square))
+                    .frame(width: 64, height: 64)
             }
             if !sunOnLeft {
                 exposureSunBar(normalizedEV: normalizedEV)
@@ -409,19 +409,19 @@ extension ViewfinderScreen {
         ZStack {
             if isAdjustingExposureDrag || abs(cameraEngine.telemetry.evBias) > 0.08 {
                 Capsule()
-                    .fill(Color.black.opacity(0.55))
-                    .frame(width: 3, height: 64)
+                    .fill(Color.black.opacity(0.45))
+                    .frame(width: 2.0, height: 62)
                 Capsule()
-                    .fill(Color("AccentColor").opacity(0.9))
-                    .frame(width: 1.6, height: 64)
+                    .fill(FuguangColor.brassGold.opacity(0.88))
+                    .frame(width: 1.0, height: 62)
             }
             Image(systemName: "sun.max.fill")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color("AccentColor"))
-                .shadow(color: .black.opacity(0.85), radius: 2.5)
-                .offset(y: -normalizedEV * 26.0)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(FuguangColor.brassGold)
+                .shadow(color: .black.opacity(0.75), radius: 2.5)
+                .offset(y: -normalizedEV * 25.0)
         }
-        .frame(width: 20, height: 68)
+        .frame(width: 20, height: 66)
     }
 
     internal var thermalBannerText: String? {
@@ -544,5 +544,30 @@ internal struct RuleOfThirdsGridOverlay: View {
             .stroke(Color.white.opacity(0.28), lineWidth: 0.65)
             .shadow(color: .black.opacity(0.65), radius: 1.5)
         }
+    }
+}
+
+private struct LeicaFocusBracketsShape: Shape {
+    let cornerLength: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let len = min(cornerLength, min(rect.width, rect.height) * 0.4)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + len, y: rect.minY))
+
+        p.move(to: CGPoint(x: rect.maxX - len, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + len))
+
+        p.move(to: CGPoint(x: rect.maxX, y: rect.maxY - len))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.maxX - len, y: rect.maxY))
+
+        p.move(to: CGPoint(x: rect.minX + len, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - len))
+        return p
     }
 }

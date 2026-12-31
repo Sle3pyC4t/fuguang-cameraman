@@ -4,132 +4,139 @@ import SwiftUI
 
 extension AgentStudioView {
 
-    // MARK: - Top Studio Bar (Clean Apple-Craft, >=44×44 HIG Targets, High-Contrast Scrim over Bright Ceilings)
+    // MARK: - Top Studio Bar (Unified 36pt Obsidian Glass Inside 44pt HIG Targets)
 
     internal func topStudioBar(snapshot: AgentSessionSnapshot) -> some View {
         let isActiveOrPaused = snapshot.isRunning || snapshot.phase == .paused
         return HStack(spacing: 6) {
-            // 1. Emerald Gimbal Pill ONLY when Flow 2 Pro is physically connected (ZERO undocked NFC nag!)
+            // 1. Refined Obsidian-Jade Gimbal Pill ONLY when Flow 2 Pro is physically connected (ZERO solid neon block!)
             if snapshot.actuatorMode.isGimbalConnected {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "link")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(opticalJade)
                     Text(snapshot.actuatorMode.shortAccessoryName ?? "Flow 2 Pro")
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(FuguangFont.microLabel)
+                        .foregroundStyle(FuguangColor.ivoryShutter)
                         .lineLimit(1)
                 }
-                .foregroundStyle(.black)
                 .padding(.horizontal, 11)
-                .frame(minHeight: 36)
-                .background(emerald, in: Capsule())
+                .frame(height: FuguangMetric.controlBarHeight)
+                .fuguangGlassCapsule(accent: opticalJade, strokeWidth: FuguangMetric.activeStroke)
                 .frame(minHeight: 44)
             }
 
-            // 2. Clean Voice Guidance / Silent Subtitle Toggle (readable over #FFFFFF bright ceilings!)
+            // 2. Clean Voice Guidance / Silent Subtitle Toggle (36pt unified obsidian glass)
             Button {
                 viewModel.noteUserInteraction()
                 FuguangHapticsEngine.shared.playFilmRollDetent()
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(FuguangMotion.opticalSnap) {
                     viewModel.environmentPolicy = (viewModel.environmentPolicy == .privateStudio) ? .publicSpace : .privateStudio
                 }
             } label: {
+                let isSilent = viewModel.environmentPolicy == .publicSpace
                 if isActiveOrPaused {
-                    Image(systemName: viewModel.environmentPolicy == .privateStudio ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(viewModel.environmentPolicy == .privateStudio ? .white : Color("AccentColor"))
-                        .frame(width: 40, height: 40)
-                        .background(studioFrostedCircleBackground)
+                    Image(systemName: isSilent ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(isSilent ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
+                        .fuguangGlassCircle(
+                            size: FuguangMetric.controlBarHeight,
+                            accent: isSilent ? FuguangColor.brassGold : nil
+                        )
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 } else {
                     HStack(spacing: 5) {
-                        Image(systemName: viewModel.environmentPolicy == .privateStudio ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(viewModel.environmentPolicy == .privateStudio ? "语音指导" : "静音字幕")
-                            .font(.system(size: 12, weight: .bold))
+                        Image(systemName: isSilent ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(isSilent ? "静音字幕" : "语音指导")
+                            .font(FuguangFont.microLabel)
+                            .tracking(0.3)
                             .lineLimit(1)
                     }
-                    .foregroundStyle(viewModel.environmentPolicy == .privateStudio ? .white : Color("AccentColor"))
+                    .foregroundStyle(isSilent ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 38)
-                    .background(studioFrostedCapsuleBackground)
+                    .frame(height: FuguangMetric.controlBarHeight)
+                    .fuguangGlassCapsule(accent: isSilent ? FuguangColor.brassGold : nil)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
             .accessibilityLabel("切换语音指导与静音字幕模式")
 
-            // 3. Subtle Persistent Active Look Badge during shooting (clamped so 393pt never overflows even with Flow 2 Pro!)
+            // 3. Persistent Active Look Badge during shooting (36pt obsidian glass, clamped for 393pt!)
             if isActiveOrPaused, let look = snapshot.activeLookLabel, !look.isEmpty {
                 let compactLook = snapshot.actuatorMode.isGimbalConnected
                     ? String(look.split(separator: "·").first ?? Substring(look)).trimmingCharacters(in: .whitespaces)
                     : look
                 HStack(spacing: 4) {
                     Image(systemName: "film")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Color("AccentColor"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(FuguangColor.brassGold)
                     Text(compactLook)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(FuguangFont.microLabel)
+                        .foregroundStyle(FuguangColor.ivoryShutter)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .padding(.horizontal, 9)
-                .frame(maxWidth: snapshot.actuatorMode.isGimbalConnected ? 84 : 100, minHeight: 34)
-                .background(studioFrostedCapsuleBackground)
-                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                .padding(.horizontal, 10)
+                .frame(maxWidth: snapshot.actuatorMode.isGimbalConnected ? 84 : 100, minHeight: FuguangMetric.controlBarHeight)
+                .fuguangGlassCapsule()
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
 
             Spacer(minLength: 4)
 
-            // 4. Right Controls: max 2-3 clean 44×44 buttons (zero 393pt overflow!)
+            // 4. Right Controls: unified 36pt obsidian circles inside 44×44 HIG targets
             if isActiveOrPaused && viewModel.isUsingQwenRealtime && snapshot.isRunning {
                 Button {
                     viewModel.toggleMicMute()
                 } label: {
                     Image(systemName: viewModel.isMicMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(viewModel.isMicMuted ? .red : emerald)
-                        .frame(width: 40, height: 40)
-                        .background(studioFrostedCircleBackground)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(viewModel.isMicMuted ? FuguangColor.opticalCrimson : opticalJade)
+                        .fuguangGlassCircle(
+                            size: FuguangMetric.controlBarHeight,
+                            accent: viewModel.isMicMuted ? FuguangColor.opticalCrimson : nil
+                        )
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .accessibilityLabel(viewModel.isMicMuted ? "取消静音麦克风" : "静音麦克风")
             }
 
-            // Flip Lens Button (`44×44`)
+            // Flip Lens Button (`36pt` visual inside `44pt` target)
             Button {
                 FuguangHapticsEngine.shared.playFilmRollDetent()
                 Task { await viewModel.flipCamera() }
             } label: {
                 if isActiveOrPaused {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(studioFrostedCircleBackground)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
+                        .fuguangGlassCircle(size: FuguangMetric.controlBarHeight)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 } else {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.triangle.2.circlepath.camera")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .medium))
                         Text(viewModel.isRearCamera ? "后置" : "前置")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(FuguangFont.microLabel)
+                            .tracking(0.3)
                             .lineLimit(1)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 38)
-                    .background(studioFrostedCapsuleBackground)
+                    .foregroundStyle(FuguangColor.ivoryShutter)
+                    .padding(.horizontal, 12)
+                    .frame(height: FuguangMetric.controlBarHeight)
+                    .fuguangGlassCapsule()
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FuguangTactileButtonStyle())
             .accessibilityLabel(viewModel.isRearCamera ? "当前后置镜头，点按切换前置" : "当前前置镜头，点按切换后置")
 
             if isActiveOrPaused {
@@ -137,35 +144,36 @@ extension AgentStudioView {
                     Task { await viewModel.togglePauseResume() }
                 } label: {
                     Image(systemName: snapshot.phase == .paused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(snapshot.phase == .paused ? Color("AccentColor") : .white)
-                        .frame(width: 40, height: 40)
-                        .background(studioFrostedCircleBackground)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(snapshot.phase == .paused ? FuguangColor.brassGold : FuguangColor.ivoryShutter)
+                        .fuguangGlassCircle(
+                            size: FuguangMetric.controlBarHeight,
+                            accent: snapshot.phase == .paused ? FuguangColor.brassGold : nil
+                        )
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .accessibilityLabel(snapshot.phase == .paused ? "继续拍摄" : "暂停拍摄")
             } else {
                 Button {
                     viewModel.noteUserInteraction()
                     onOpenSettings()
                 } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(studioFrostedCircleBackground)
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(FuguangColor.ivoryShutter)
+                        .fuguangGlassCircle(size: FuguangMetric.controlBarHeight)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .accessibilityLabel("打开设置")
             }
         }
     }
 
-    // MARK: - Adaptive Bottom Studio Console (Foolproof 1-Tap Idle / Clean Active Console)
+    // MARK: - Adaptive Bottom Studio Console (Single Satin-Brass Focal CTA on Idle / Leica 3-Column Deck Active)
 
     @ViewBuilder
     internal func bottomStudioConsole(snapshot: AgentSessionSnapshot) -> some View {
@@ -183,15 +191,14 @@ extension AgentStudioView {
             if case .error(let msg) = snapshot.phase, !msg.isEmpty {
                 Text(msg)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color.red.opacity(0.88), in: Capsule())
-                    .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
+                    .padding(.vertical, 8)
+                    .fuguangGlassCapsule(accent: FuguangColor.opticalCrimson, strokeWidth: FuguangMetric.activeStroke)
             }
 
-            // Minimal 2-Way Role Pill (`拍自己 | 帮人拍`) — flips lens automatically on tap (`VETO-5`)!
-            HStack(spacing: 4) {
+            // Minimal 2-Way Role Selector (`拍自己 | 帮人拍`) — obsidian-ivory frosted glass (NO solid yellow fill!)
+            HStack(spacing: 2) {
                 ForEach(AgentStudioViewModel.IdleShootIntent.allCases, id: \.self) { intent in
                     let isSelected = viewModel.idleShootIntent == intent
                     Button {
@@ -200,257 +207,250 @@ extension AgentStudioView {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: intent == .solo ? "person.fill" : "person.2.fill")
-                                .font(.system(size: 11.5, weight: .bold))
+                                .font(.system(size: 11, weight: .semibold))
                             Text(intent.rawValue)
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                .tracking(0.3)
                         }
-                        .foregroundStyle(isSelected ? .black : .white.opacity(0.88))
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 38)
-                        .background(isSelected ? Color("AccentColor") : .clear, in: Capsule())
+                        .foregroundStyle(isSelected ? FuguangColor.brassGold : Color.white.opacity(0.68))
+                        .padding(.horizontal, 17)
+                        .frame(height: 36)
+                        .background(
+                            isSelected ? Color.white.opacity(0.14) : Color.clear,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isSelected ? FuguangColor.brassGold.opacity(0.68) : Color.clear,
+                                lineWidth: FuguangMetric.hairline
+                            )
+                        )
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                 }
             }
-            .padding(.horizontal, 4)
-            .background(studioFrostedCapsuleBackground)
+            .padding(.horizontal, 3)
+            .fuguangGlassCapsule()
 
-            // ONE Hero Start CTA (or 1-Step Setup CTA when credentials aren't configured yet!)
-            HStack(spacing: 10) {
+            // Centered Sculpted Satin-Brass Hero CTA — the ONLY solid brass element on launch!
+            HStack(spacing: 12) {
+                if snapshot.capturedCount > 0 {
+                    Button {
+                        Task { await viewModel.openSummarySafely() }
+                    } label: {
+                        mattedThumbnailStackButton(snapshot: snapshot)
+                    }
+                    .buttonStyle(FuguangTactileButtonStyle())
+                    .accessibilityLabel("查看已拍成片，当前 \(snapshot.capturedCount) 张")
+                }
+
                 if viewModel.hasActiveProviderCredentials {
                     Button {
                         FuguangHapticsEngine.shared.playFilmRollDetent()
                         Task { await viewModel.startSelectedIdleShoot() }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles")
-                                .font(.headline.weight(.bold))
+                        HStack(spacing: 9) {
+                            Image(systemName: "camera.aperture")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(FuguangColor.brassGold)
+                                .frame(width: 28, height: 28)
+                                .background(FuguangColor.obsidianCanvas.opacity(0.86), in: Circle())
+
                             Text("开始让扶光拍")
-                                .font(.headline.weight(.heavy))
+                                .font(.system(size: 15.5, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(FuguangColor.obsidianCanvas)
                         }
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 54)
-                        .background(
-                            LinearGradient(
-                                colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .frame(maxWidth: 268)
+                        .frame(height: 52)
+                        .background(FuguangColor.brassSheen, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.55), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: FuguangMetric.hairline
+                            )
                         )
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .contentShape(Rectangle())
+                        .shadow(color: FuguangColor.brassGold.opacity(0.28), radius: 14, y: 4)
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                 } else {
                     Button {
                         onOpenSettings()
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "key.fill")
-                                .font(.subheadline.weight(.bold))
-                            Text("1 步配置开启扶光 →")
-                                .font(.headline.weight(.heavy))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(FuguangColor.obsidianCanvas)
+                            Text("1 步配置开启扶光")
+                                .font(.system(size: 15.5, weight: .bold))
+                                .tracking(0.4)
+                                .foregroundStyle(FuguangColor.obsidianCanvas)
                         }
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 54)
-                        .background(
-                            LinearGradient(
-                                colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .frame(maxWidth: 268)
+                        .frame(height: 52)
+                        .background(FuguangColor.brassSheen, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.55), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: FuguangMetric.hairline
+                            )
                         )
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .contentShape(Rectangle())
+                        .shadow(color: FuguangColor.brassGold.opacity(0.28), radius: 14, y: 4)
+                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                }
-
-                if snapshot.capturedCount > 0 {
-                    Button {
-                        Task { await viewModel.openSummarySafely() }
-                    } label: {
-                        latestThumbnailStackLabel(snapshot: snapshot, height: 54)
-                    }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FuguangTactileButtonStyle())
                 }
             }
+            .frame(maxWidth: .infinity)
         }
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
     }
 
     private func compactHandheldConsole(snapshot: AgentSessionSnapshot) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
+            // Cinema-grade floating subtitle card (translucent obsidian glass, architectural SF Pro)
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    phaseBadge(snapshot: snapshot)
-                    Spacer(minLength: 0)
-                }
+                minimalStatusHeader(snapshot: snapshot)
 
                 Text(resolvedSubtitleText(snapshot: snapshot))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
+                    .font(FuguangFont.cinemaSubtitle(large: false))
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .lineLimit(2)
                     .minimumScaleFactor(0.88)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(studioFrostedCardBackground(cornerRadius: 16))
+            .fuguangGlassCard(cornerRadius: 16)
             .onTapGesture {
                 if !snapshot.isRearCameraBlindMode {
                     viewModel.triggerBargeInVoice()
                 }
             }
 
-            activeThreeButtonDeck(snapshot: snapshot, height: 48)
+            leicaThreeColumnActiveDeck(snapshot: snapshot, shutterDiameter: 64)
         }
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
     }
 
     private func farFieldSoloConsole(snapshot: AgentSessionSnapshot) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
+            // Far-field cinema subtitle card (SF Pro Display — ZERO bubbly .rounded!)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    phaseBadge(snapshot: snapshot)
+                    minimalStatusHeader(snapshot: snapshot)
                     if let heard = snapshot.latestHeardText, !heard.isEmpty {
                         Text("你：\(heard)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(emerald)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(opticalJade.opacity(0.92))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
 
                 Text(resolvedSubtitleText(snapshot: snapshot))
-                    .font(.system(size: 21, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(FuguangFont.cinemaSubtitle(large: true))
+                    .foregroundStyle(FuguangColor.ivoryShutter)
                     .lineLimit(3)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.80)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(studioFrostedCardBackground(cornerRadius: 18))
+            .fuguangGlassCard(cornerRadius: 18)
             .onTapGesture {
                 if !snapshot.isRearCameraBlindMode {
                     viewModel.triggerBargeInVoice()
                 }
             }
 
-            activeThreeButtonDeck(snapshot: snapshot, height: 54)
+            leicaThreeColumnActiveDeck(snapshot: snapshot, shutterDiameter: 70)
         }
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
     }
 
-    // MARK: - Active Shoot 3-Button Deck (`成片 N` | Hero `拍一张` | `收工 (N)` / `结束`)
+    // MARK: - Symmetric Leica 3-Column Active Deck (Matted Thumbnail | Sculpted Shutter Orb | Obsidian Glass `收工`)
 
-    private func activeThreeButtonDeck(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            // Left: Live Thumbnail Stack (`成片 N`) — ALWAYS pauses audio/mic before opening Summary!
-            Button {
-                Task { await viewModel.openSummarySafely() }
-            } label: {
-                latestThumbnailStackLabel(snapshot: snapshot, height: height)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("查看已拍成片，当前 \(snapshot.capturedCount) 张")
-
-            // Center (Hero): Deterministic Instant Shutter `拍一张` (or Reconnect / Resume when paused)
+    private func leicaThreeColumnActiveDeck(snapshot: AgentSessionSnapshot, shutterDiameter: CGFloat) -> some View {
+        let orbMode: FuguangSculptedShutterOrb.Mode = {
             if snapshot.phase == .paused {
                 let isDropped = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected
-                Button {
-                    Task { await viewModel.resumePausedSession() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isDropped ? "arrow.clockwise.circle.fill" : "play.fill")
-                            .font(.subheadline.weight(.bold))
-                        Text(isDropped ? "重新连接" : "继续拍摄")
-                            .font(.subheadline.weight(.heavy))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: height)
-                    .background(
-                        LinearGradient(
-                            colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    Task { await viewModel.triggerHeroCapture() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "camera.shutter.button.fill")
-                            .font(.subheadline.weight(.bold))
-                        Text("拍一张")
-                            .font(.subheadline.weight(.heavy))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: height)
-                    .background(
-                        LinearGradient(
-                            colors: [Color("AccentColor"), Color(red: 0.99, green: 0.80, blue: 0.36)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .shadow(color: .black.opacity(0.42), radius: 8, y: 3)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(snapshot.phase == .capturing)
-                .accessibilityLabel("立即拍一张")
+                return isDropped ? .reconnect : .resume
             }
+            return .capture(isBusy: snapshot.phase == .capturing)
+        }()
 
-            // Right: Dedicated 1-Tap `收工 (N)` (stops audio & opens Summary) OR `结束` (when 0 shots)
-            Button {
-                Task { await viewModel.wrapUpAndOpenSummary() }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: snapshot.capturedCount > 0 ? "checkmark.circle.fill" : "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                    Text(snapshot.capturedCount > 0 ? "收工" : "结束")
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
+        return HStack(spacing: 0) {
+            // Left: 48×48 Crisp Matted Print Thumbnail with quiet tabular count badge
+            HStack {
+                Button {
+                    Task { await viewModel.openSummarySafely() }
+                } label: {
+                    mattedThumbnailStackButton(snapshot: snapshot)
                 }
-                .foregroundStyle(snapshot.capturedCount > 0 ? .black : .white)
-                .padding(.horizontal, 14)
-                .frame(minWidth: 82, minHeight: height)
-                .background(
-                    snapshot.capturedCount > 0 ? AnyShapeStyle(emerald) : AnyShapeStyle(Color.black.opacity(0.82)),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(snapshot.capturedCount > 0 ? 0.0 : 0.20), lineWidth: 0.7)
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(FuguangTactileButtonStyle())
+                .accessibilityLabel("查看已拍成片，当前 \(snapshot.capturedCount) 张")
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(snapshot.capturedCount > 0 ? "结束本次拍摄并选片" : "结束拍摄")
+            .frame(maxWidth: .infinity)
+
+            // Center: Machined Leica Double-Bezel Sculpted Shutter Orb (`拍一张` / `继续` / `重连`)
+            FuguangSculptedShutterOrb(diameter: shutterDiameter, mode: orbMode) {
+                if snapshot.phase == .paused {
+                    Task { await viewModel.resumePausedSession() }
+                } else {
+                    Task { await viewModel.triggerHeroCapture() }
+                }
+            }
+            .disabled(snapshot.phase == .capturing)
+            .accessibilityLabel(snapshot.phase == .paused ? "恢复拍摄" : "立即拍一张")
+
+            // Right: Refined Obsidian Glass `收工` / `结束` Capsule (ZERO neon-green block!)
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    Task { await viewModel.wrapUpAndOpenSummary() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: snapshot.capturedCount > 0 ? "checkmark" : "xmark")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(snapshot.capturedCount > 0 ? FuguangColor.brassGold : Color.white.opacity(0.76))
+                        Text(snapshot.capturedCount > 0 ? "收工" : "结束")
+                            .font(.system(size: 13, weight: .semibold))
+                            .tracking(0.3)
+                            .foregroundStyle(snapshot.capturedCount > 0 ? FuguangColor.ivoryShutter : Color.white.opacity(0.84))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minWidth: 78, minHeight: 44)
+                    .fuguangGlassCapsule(
+                        accent: snapshot.capturedCount > 0 ? FuguangColor.brassGold : nil,
+                        strokeWidth: snapshot.capturedCount > 0 ? FuguangMetric.activeStroke : FuguangMetric.hairline
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(FuguangTactileButtonStyle())
+                .accessibilityLabel(snapshot.capturedCount > 0 ? "结束本次拍摄并选片" : "结束拍摄")
+            }
+            .frame(maxWidth: .infinity)
         }
+        .padding(.horizontal, 6)
     }
 
-    private func latestThumbnailStackLabel(snapshot: AgentSessionSnapshot, height: CGFloat) -> some View {
-        HStack(spacing: 6) {
+    private func mattedThumbnailStackButton(snapshot: AgentSessionSnapshot) -> some View {
+        ZStack(alignment: .topTrailing) {
             ZStack {
                 if let data = snapshot.capturedShots.last?.thumbnailData,
                    let img = UIImage(data: data) {
@@ -458,41 +458,46 @@ extension AgentStudioView {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    Color.white.opacity(0.12)
+                    FuguangColor.obsidianSurface.opacity(0.85)
                     Image(systemName: "photo.stack")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.70))
                 }
             }
-            .frame(width: 34, height: 34)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(width: 48, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(FuguangColor.specularHairline, lineWidth: FuguangMetric.hairline)
             )
+            .shadow(color: .black.opacity(0.40), radius: 8, y: 2)
 
-            Text("\(snapshot.capturedCount)")
-                .font(.subheadline.monospacedDigit().weight(.bold))
-                .foregroundStyle(.white)
+            if snapshot.capturedCount > 0 {
+                Text("\(snapshot.capturedCount)")
+                    .font(FuguangFont.opticalReadout(size: 10, weight: .bold))
+                    .foregroundStyle(FuguangColor.obsidianCanvas)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(FuguangColor.brassGold, in: Capsule())
+                    .offset(x: 6, y: -5)
+            }
         }
-        .padding(.horizontal, 11)
-        .frame(minWidth: 78, minHeight: height)
-        .background(studioFrostedCardBackground(cornerRadius: 16))
+        .frame(width: 52, height: 52)
         .contentShape(Rectangle())
     }
 
-    // MARK: - Ambient Status Badge & Bright-Room High-Contrast Frosted Surfaces
+    // MARK: - Minimalist Quiet Status Header (5pt Breathing Dot / 5-Bar Meter + Tracked Label)
 
-    private func phaseBadge(snapshot: AgentSessionSnapshot) -> some View {
+    private func minimalStatusHeader(snapshot: AgentSessionSnapshot) -> some View {
         let isDisconnected = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected && snapshot.phase == .paused
         let isBusy = snapshot.phase == .thinking || snapshot.phase == .scanning || snapshot.phase == .movingCamera || snapshot.phase == .capturing
         let isListen = viewModel.isListeningForBargeIn || snapshot.phase == .listening
 
         let tint: Color = {
-            if isDisconnected || snapshot.phase.isError { return .red }
-            if isListen { return viewModel.isMicMuted ? .orange : emerald }
+            if isDisconnected || snapshot.phase.isError { return FuguangColor.opticalCrimson }
+            if isListen { return viewModel.isMicMuted ? FuguangColor.opticalAmber : opticalJade }
             if snapshot.phase == .waitingForUser { return cyan }
-            return Color("AccentColor")
+            return FuguangColor.brassGold
         }()
 
         let labelText: String = {
@@ -506,11 +511,11 @@ extension AgentStudioView {
                 case .movingCamera:
                     return "正在调镜头和胶片…"
                 case .capturing:
-                    return "咔嚓！抓拍中"
+                    return "抓拍中"
                 case .speaking:
-                    return "扶光正在说"
+                    return "扶光指导中"
                 case .listening:
-                    return viewModel.isMicMuted ? "麦已静音 · 可点「拍一张」" : "直接说话，或点「拍一张」"
+                    return viewModel.isMicMuted ? "麦已静音 · 点快门直接拍" : "随时开口，或点快门拍一张"
                 case .paused:
                     return "已暂停"
                 default:
@@ -520,71 +525,39 @@ extension AgentStudioView {
             return isListen ? "在听你说" : snapshot.phase.displayLabel
         }()
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             if isBusy {
                 ProgressView()
-                    .scaleEffect(0.65)
+                    .scaleEffect(0.60)
                     .tint(tint)
             } else if viewModel.isUsingQwenRealtime && isListen && viewModel.isRealtimeConnected && !viewModel.isMicMuted {
                 RealtimeMicLevelLeaf(realtimeAudio: viewModel.realtimeAudio, tint: tint)
             } else {
                 Circle()
                     .fill(tint)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 5, height: 5)
             }
             Text(labelText)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(tint)
+                .font(FuguangFont.microLabel)
+                .tracking(0.3)
+                .foregroundStyle(tint.opacity(0.95))
                 .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(tint.opacity(0.18), in: Capsule())
     }
 
     private func resolvedSubtitleText(snapshot: AgentSessionSnapshot) -> String {
         let sub = snapshot.latestSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if snapshot.phase == .capturing && sub.isEmpty {
-            return "咔嚓！正在审片…"
+            return "正在审片…"
         }
         if !sub.isEmpty { return sub }
         switch snapshot.phase {
         case .scanning: return "正在看光线和背景…"
         case .movingCamera: return "正在调好镜头和胶片…"
-        case .capturing: return "咔嚓！正在审片…"
-        case .listening: return "直接说话，或点下方「拍一张」"
+        case .capturing: return "正在审片…"
+        case .listening: return "直接说话，或轻按下方快门"
         case .paused: return "已暂停，随时点继续接着拍。"
         default: return "交给我，正在看画面准备第一张…"
         }
-    }
-
-    internal var studioFrostedCapsuleBackground: some View {
-        ZStack {
-            Capsule().fill(.ultraThinMaterial)
-            Capsule().fill(Color.black.opacity(0.74))
-        }
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.38), radius: 6, y: 2)
-    }
-
-    internal var studioFrostedCircleBackground: some View {
-        ZStack {
-            Circle().fill(.ultraThinMaterial)
-            Circle().fill(Color.black.opacity(0.74))
-        }
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.38), radius: 6, y: 2)
-    }
-
-    internal func studioFrostedCardBackground(cornerRadius: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.ultraThinMaterial)
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.black.opacity(0.78))
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
     }
 }

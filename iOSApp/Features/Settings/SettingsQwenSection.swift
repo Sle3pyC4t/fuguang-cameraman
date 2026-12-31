@@ -63,11 +63,11 @@ internal struct SettingsQwenSection: View {
                     } else if case .success(_, let latencyMs) = testState {
                         Label("已连接 (\(latencyMs)ms)", systemImage: "checkmark.circle.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                            .foregroundStyle(FuguangColor.opticalJade)
                     } else if settings.hasQwenRealtimeCredentials {
                         Label("已配置", systemImage: "lock.shield.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                            .foregroundStyle(FuguangColor.opticalJade)
                     } else {
                         Label("未配置", systemImage: "info.circle")
                             .font(.caption2)
@@ -153,10 +153,10 @@ internal struct SettingsQwenSection: View {
             case .success(let message, let latencyMs):
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                        .foregroundStyle(FuguangColor.opticalJade)
                     Text("\(message)（\(latencyMs) ms）")
                         .font(.caption)
-                        .foregroundStyle(Color(red: 0.28, green: 0.90, blue: 0.56))
+                        .foregroundStyle(FuguangColor.opticalJade)
                 }
             case .failure(let message):
                 HStack(alignment: .top, spacing: 6) {

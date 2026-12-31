@@ -15,21 +15,20 @@ internal struct MotionGuidanceCenterLeafView: View {
     @State private var alignedCenterDimmed: Bool = false
     @State private var alignFadeTask: Task<Void, Never>?
 
-    private let emerald = Color(red: 0.28, green: 0.90, blue: 0.56)
+    private let opticalJade = FuguangColor.opticalJade
 
     var body: some View {
         let state = motionTracker.alignmentState
         let isVerifying = motionTracker.isAwaitingVerification
 
         ZStack {
-            // Subtle breathing amber frame glow while AI is verifying the aligned frame!
+            // Whisper-thin 1.0pt brass breathing hairline while AI verifies the aligned frame
             if !hideCenterGuidance && isVerifying {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
-                        Color("AccentColor").opacity(arrowPulse ? 0.85 : 0.28),
-                        lineWidth: 2.2
+                        FuguangColor.brassGold.opacity(arrowPulse ? 0.50 : 0.15),
+                        lineWidth: FuguangMetric.activeStroke
                     )
-                    .shadow(color: Color("AccentColor").opacity(arrowPulse ? 0.48 : 0.14), radius: 8)
                     .allowsHitTesting(false)
             }
 
@@ -73,7 +72,7 @@ internal struct MotionGuidanceCenterLeafView: View {
     }
 
     private var offlineHorizonLevel: some View {
-        let levelColor: Color = motionTracker.isHorizonLevel ? emerald : .white.opacity(0.72)
+        let levelColor: Color = motionTracker.isHorizonLevel ? opticalJade : .white.opacity(0.72)
         return ZStack {
             HStack(spacing: 84) {
                 Capsule()
@@ -186,7 +185,7 @@ internal struct MotionGuidanceCenterLeafView: View {
 
     private var activeLevelGuidanceView: some View {
         let isFlat = abs(motionTracker.horizonRollDegrees) <= 2.0
-        let barColor: Color = isFlat ? emerald : Color("AccentColor")
+        let barColor: Color = isFlat ? opticalJade : FuguangColor.brassGold
 
         return ZStack {
             HStack(spacing: 112) {
@@ -228,16 +227,16 @@ internal struct MotionGuidanceCenterLeafView: View {
             if isZoom {
                 VStack(spacing: 2) {
                     Image(systemName: symbol)
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 17, weight: .semibold))
                     Text(formattedRecommendedZoom(for: direction))
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .font(FuguangFont.opticalReadout(size: 17, weight: .bold))
                 }
-                .foregroundStyle(Color("AccentColor"))
+                .foregroundStyle(FuguangColor.brassGold)
                 .scaleEffect(arrowPulse ? 1.07 : 0.96)
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Color("AccentColor"))
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(FuguangColor.brassGold)
                     .scaleEffect(arrowPulse ? 1.09 : 0.95)
             }
         }
@@ -263,16 +262,16 @@ internal struct MotionGuidanceCenterLeafView: View {
     private var alignedGuidanceView: some View {
         ZStack {
             Circle()
-                .fill(emerald.opacity(0.24))
-                .frame(width: 74, height: 74)
+                .fill(opticalJade.opacity(0.18))
+                .frame(width: 72, height: 72)
             Circle()
-                .strokeBorder(emerald, lineWidth: 3.0)
-                .frame(width: 74, height: 74)
+                .strokeBorder(opticalJade, lineWidth: FuguangMetric.bezelStroke)
+                .frame(width: 72, height: 72)
             Image(systemName: "checkmark")
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(emerald)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(opticalJade)
         }
-        .shadow(color: .black.opacity(0.50), radius: 8)
+        .shadow(color: .black.opacity(0.45), radius: 8)
         .scaleEffect(alignedCenterDimmed ? 0.92 : 1.0)
         .opacity(alignedCenterDimmed ? 0.14 : 1.0)
     }
@@ -299,23 +298,25 @@ internal struct MotionGuidanceCenterLeafView: View {
             if isVerifying {
                 ProgressView()
                     .progressViewStyle(.circular)
-                    .tint(Color("AccentColor"))
+                    .tint(FuguangColor.brassGold)
                     .scaleEffect(0.72)
             } else if aligned {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(opticalJade)
             }
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(isVerifying ? "AI 正在复检新画面…" : (aligned ? "拍！" : state.liveShortLabel))
-                    .font(.system(size: aligned ? 17 : 15.5, weight: .bold, design: .rounded))
+                    .font(.system(size: aligned ? 16 : 15, weight: .semibold))
+                    .foregroundStyle(aligned ? opticalJade : FuguangColor.ivoryShutter)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(aligned ? .black.opacity(0.75) : .white.opacity(0.84))
+                        .foregroundStyle(FuguangColor.ivoryShutter.opacity(0.78))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -324,36 +325,25 @@ internal struct MotionGuidanceCenterLeafView: View {
             if let onDismissGuidance {
                 Button(action: onDismissGuidance) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(aligned ? .black.opacity(0.70) : .white.opacity(0.82))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.80))
                         .frame(width: 24, height: 24)
-                        .background(
-                            (aligned ? Color.black.opacity(0.14) : Color.white.opacity(0.18)),
-                            in: Circle()
-                        )
+                        .background(Color.white.opacity(0.14), in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FuguangTactileButtonStyle())
                 .accessibilityLabel("关闭引导")
             }
         }
-        .foregroundStyle(aligned ? .black : .white)
         .padding(.leading, aligned ? 15 : 14)
         .padding(.trailing, onDismissGuidance != nil ? 2 : 15)
         .padding(.vertical, onDismissGuidance != nil ? 1 : (subtitle != nil ? 7 : 8))
         .frame(maxWidth: 290)
-        .background(
-            aligned ? emerald : Color.black.opacity(0.82),
-            in: Capsule()
+        .fuguangGlassCapsule(
+            accent: aligned ? opticalJade : FuguangColor.brassGold,
+            strokeWidth: aligned ? FuguangMetric.activeStroke : FuguangMetric.hairline
         )
-        .overlay(
-            Capsule().strokeBorder(
-                aligned ? Color.white.opacity(0.45) : Color("AccentColor").opacity(0.78),
-                lineWidth: 1.1
-            )
-        )
-        .shadow(color: (aligned ? emerald : Color.black).opacity(0.50), radius: 8, y: 3)
     }
 
     private struct DirectionalArrowSpec {
