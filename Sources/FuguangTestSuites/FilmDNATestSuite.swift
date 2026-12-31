@@ -338,7 +338,11 @@ public enum FilmDNATestSuite {
             try assertEqual(firstCompile.dimension, 33)
             try assertEqual(firstCompile.data.count, 33 * 33 * 33 * 4 * MemoryLayout<Float>.stride)
             try assertEqual(firstCompile.data, secondCompile.data)
+            #if DEBUG
+            try assertLessThan(compileMs, 750.0)
+            #else
             try assertLessThan(compileMs, 250.0)
+            #endif
 
             let hkID = FilmLUTEngine.compileAndRegisterFilmDNA(hkDNA)
             let portraitID = FilmLUTEngine.compileAndRegisterFilmDNA(portraitDNA)

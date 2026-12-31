@@ -112,6 +112,20 @@ private actor V52MockBridge: AgentHardwareBridge {
 // MARK: - V5.2 Dual-Brain Vision Critic & Commercial Safety-Net Suite
 
 public enum QwenVisionCriticTestSuite {
+    @discardableResult
+    private static func waitUntil(
+        timeoutSeconds: Double = 1.5,
+        pollMillis: UInt64 = 20,
+        _ condition: () async -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(nanoseconds: pollMillis * 1_000_000)
+        }
+        return await condition()
+    }
+
     public static func runAll(_ runner: inout TestRunner) async {
 
         await runner.runAsync("QwenVisionCriticTests.openingDiagnosisAndModelFallbackChain") {
@@ -290,7 +304,11 @@ public enum QwenVisionCriticTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r_dual"}}"#)
             await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c_dual","name":"capture_shot","arguments":"{\"countdown_from\":0,\"style\":\"candidMotion\"}"}}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_dual","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 100_000_000)
+            await waitUntil {
+                let snap = await controller.currentSnapshot
+                let sent = await transport.allSent()
+                return snap.capturedShots.count == 1 && sent.contains { $0.contains("function_call_output") }
+            }
 
             let snap2 = await controller.currentSnapshot
             try assertEqual(snap2.capturedShots.count, 1)
@@ -340,7 +358,7 @@ public enum QwenVisionCriticTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r_verb_cap"}}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r_verb_cap","transcript":"好，3、2、1！"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_verb_cap","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 100_000_000)
+            await waitUntil { await bridge.stats().captures == 1 }
             let capturesAfterVerbal = await bridge.stats().captures
             try assertEqual(capturesAfterVerbal, 1)
 
@@ -348,7 +366,11 @@ public enum QwenVisionCriticTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r_verb_fin"}}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r_verb_fin","transcript":"我这就把精选出来给你！"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_verb_fin","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 100_000_000)
+            await waitUntil {
+                let phase = await controller.currentSnapshot.phase
+                let connected = await controller.isConnected
+                return phase == .finished && !connected
+            }
             let finalPhase = await controller.currentSnapshot.phase
             let finalConnected = await controller.isConnected
             try assertEqual(finalPhase, .finished)
@@ -386,7 +408,7 @@ public enum QwenVisionCriticTestSuite {
             let capsBeforeDrain = await bridge.stats().captures
             try assertEqual(capsBeforeDrain, 0)
             await controller.notifyPlaybackDrained()
-            try await Task.sleep(nanoseconds: 100_000_000)
+            await waitUntil { await bridge.stats().captures == 1 }
             let capsAfterDrain = await bridge.stats().captures
             try assertEqual(capsAfterDrain, 1)
 
@@ -400,9 +422,11 @@ public enum QwenVisionCriticTestSuite {
 
             // 4. `triggerInstantCapture()` MUST bypass plan `maxAttempts` cap (`VETO-2`, `#426` P0-RT-1)!
             await transport.push(#"{"type":"response.created","response":{"id":"r_plan"}}"#)
-            await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c_plan","name":"create_shoot_plan","arguments":"{\"title\":\"一组\",\"shots\":[{\"shot_id\":\"s1\",\"title\":\"主图\",\"framing\":\"半身\",\"pose_hint\":\"微笑\",\"lighting_note\":\"柔光\",\"max_attempts\":1}]}"}}"#)
+            await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c_plan","name":"update_shoot_plan","arguments":"{\"mission_goal\":\"一组\",\"shots\":[{\"id\":\"s1\",\"title\":\"主图\",\"direction_note\":\"微笑\",\"attempts\":3}]}"}}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_plan","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await waitUntil { await controller.currentSnapshot.shootPlan?.activeShot?.hasReachedMaxAttempts == true }
+            let reachedMax = await controller.currentSnapshot.shootPlan?.activeShot?.hasReachedMaxAttempts == true
+            try assertTrue(reachedMax)
             await controller.triggerInstantCapture()
             await controller.triggerInstantCapture()
             let capsAfterManualBypass = await bridge.stats().captures

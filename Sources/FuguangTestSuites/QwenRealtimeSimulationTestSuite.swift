@@ -90,6 +90,20 @@ private actor SimHardwareBridge: AgentHardwareBridge {
 // MARK: - V5.1 Behavioral Timeline Simulation Suite
 
 public enum QwenRealtimeSimulationTestSuite {
+    @discardableResult
+    private static func waitUntil(
+        timeoutSeconds: Double = 1.5,
+        pollMillis: UInt64 = 20,
+        _ condition: () async -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if await condition() { return true }
+            try? await Task.sleep(nanoseconds: pollMillis * 1_000_000)
+        }
+        return await condition()
+    }
+
     public static func runAll(_ runner: inout TestRunner) async {
         let config = QwenRealtimeConfiguration(workspaceID: "llm-sim01", region: .beijing)
         let apiKey = "sk-sim_unit_test_key_123456"
@@ -116,7 +130,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.audio.delta","response_id":"r1","delta":"\#(pcmB64)"}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r1","transcript":"身子微侧一点"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r1","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 40_000_000)
+            await waitUntil { await controller.currentSnapshot.phase == .speaking }
 
             let phaseWhilePlaying = await controller.currentSnapshot.phase
             try assertEqual(phaseWhilePlaying, .speaking)
@@ -126,7 +140,11 @@ public enum QwenRealtimeSimulationTestSuite {
             let phaseAfterDrain = await controller.currentSnapshot.phase
             try assertEqual(phaseAfterDrain, .listening)
 
-            try await Task.sleep(nanoseconds: 140_000_000)
+            await waitUntil {
+                let sent = await transport.allSent()
+                return sent.filter { $0.contains("[现场自动检查]") }.count >= 1
+                    && sent.contains { $0.contains("response.create") }
+            }
             let sent1 = await transport.allSent()
             try assertEqual(sent1.filter { $0.contains("[现场自动检查]") }.count, 1)
             try assertTrue(sent1.contains { $0.contains("input_image_buffer.append") })
@@ -136,7 +154,10 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r2"}}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r2","transcript":"很好，准备！"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r2","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 150_000_000)
+            await waitUntil {
+                let sent = await transport.allSent()
+                return sent.filter { $0.contains("[现场自动检查]") }.count >= 2
+            }
             let sent2 = await transport.allSent()
             try assertEqual(sent2.filter { $0.contains("[现场自动检查]") }.count, 2)
 
@@ -144,7 +165,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r3"}}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r3","transcript":"随时告诉我再拍"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r3","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 150_000_000)
+            try await Task.sleep(nanoseconds: 220_000_000)
             let sent3 = await transport.allSent()
             try assertEqual(sent3.filter { $0.contains("[现场自动检查]") }.count, 2)
 
@@ -175,7 +196,10 @@ public enum QwenRealtimeSimulationTestSuite {
             try assertEqual(preCounts.capture, 0)
 
             await transport.push(#"{"type":"response.done","response":{"id":"r_batch","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 100_000_000)
+            await waitUntil {
+                let sent = await transport.allSent()
+                return await bridge.counts().capture == 1 && sent.contains { $0.contains("response.create") }
+            }
 
             let postCounts = await bridge.counts()
             try assertEqual(postCounts.configure, baselineConfigures + 1)
@@ -234,7 +258,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.created","response":{"id":"r_new"}}"#)
             await transport.push(#"{"type":"response.audio.delta","response_id":"r_new","delta":"\#(newFresh)"}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r_new","transcript":"好的，现在拍！"}"#)
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await waitUntil { await controller.currentSnapshot.latestSubtitle == "好的，现在拍！" }
 
             let (chunks, flushes) = await rec.state()
             try assertEqual(chunks, [Data([0xAA, 0x01]), Data([0xBB, 0x02])])
@@ -274,7 +298,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await t1.push(#"{"type":"response.created","response":{"id":"r_cap"}}"#)
             await t1.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"cap1","name":"capture_shot","arguments":"{\"countdown_from\":0}"}}"#)
             await t1.push(#"{"type":"response.done","response":{"id":"r_cap","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await waitUntil { await controller.currentSnapshot.capturedShots.count == 1 }
             let shotsBefore = await controller.currentSnapshot.capturedShots.count
             try assertEqual(shotsBefore, 1)
 
@@ -315,7 +339,7 @@ public enum QwenRealtimeSimulationTestSuite {
             try await controller.startSession(configuration: config, apiKey: apiKey)
 
             // Watchdog recovers stuck Turn-1 `.thinking` -> `.listening` without disconnecting!
-            try await Task.sleep(nanoseconds: 180_000_000)
+            await waitUntil { await controller.currentSnapshot.phase == .listening }
             let afterWatchdogPhase = await controller.currentSnapshot.phase
             let stillConnected1 = await controller.isConnected
             try assertEqual(afterWatchdogPhase, .listening)
@@ -329,7 +353,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.done","response":{"id":"r_fail","status":"failed","status_details":{"error":{"message":"rate limit sk-secret99999999"}}}}"#)
             // Fallback `messageItemDone` updates subtitle cleanly
             await transport.push(#"{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"准备好了，再试一次！"}]}}"#)
-            try await Task.sleep(nanoseconds: 80_000_000)
+            await waitUntil { await controller.currentSnapshot.latestSubtitle == "准备好了，再试一次！" }
 
             let snap = await controller.currentSnapshot
             let stillConnected2 = await controller.isConnected
@@ -395,7 +419,11 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.audio.delta","response_id":"r_candid","delta":"\#(longCountdownPCM)"}"#)
             await transport.push(#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"cap_candid","name":"capture_shot","arguments":"{\"countdown_from\":0,\"style\":\"candidMotion\"}"}}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_candid","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 70_000_000)
+            await waitUntil {
+                let capCount = await bridge.counts().capture
+                let sub = await controller.currentSnapshot.latestSubtitle
+                return capCount == 1 && sub == "咔嚓！正在放大审片…"
+            }
 
             let instantCaptures = await bridge.counts().capture
             let postSub = await controller.currentSnapshot.latestSubtitle
@@ -413,7 +441,11 @@ public enum QwenRealtimeSimulationTestSuite {
             try assertTrue(connectedWhileWrapSpeaks)
 
             await controller.notifyPlaybackDrained()
-            try await Task.sleep(nanoseconds: 70_000_000)
+            await waitUntil {
+                let connected = await controller.isConnected
+                let phase = await controller.currentSnapshot.phase
+                return !connected && phase == .finished
+            }
             let connectedAfterWrap = await controller.isConnected
             let finalPhase = await controller.currentSnapshot.phase
             try assertFalse(connectedAfterWrap)
@@ -464,7 +496,7 @@ public enum QwenRealtimeSimulationTestSuite {
             await transport.push(#"{"type":"response.audio.delta","response_id":"r_pub","delta":"\#(pcmB64)"}"#)
             await transport.push(#"{"type":"response.audio_transcript.done","response_id":"r_pub","transcript":"侧身看窗外"}"#)
             await transport.push(#"{"type":"response.done","response":{"id":"r_pub","status":"completed"}}"#)
-            try await Task.sleep(nanoseconds: 50_000_000)
+            await waitUntil { await controller.currentSnapshot.phase == .listening }
 
             // Suppressed playback MUST transition IMMEDIATELY to `.listening` (NOT stuck in `.speaking`!)
             let pubPhase = await controller.currentSnapshot.phase
