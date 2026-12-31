@@ -190,11 +190,19 @@ public enum QwenRealtimeTestSuite {
             )
             let parsed = try JSONDecoder().decode(AgentJSONValue.self, from: Data(updateJSON.utf8))
             try assertEqual(parsed["type"]?.stringValue, "session.update")
-            try assertEqual(parsed["session"]?["input_audio_format"]?.stringValue, "pcm")
-            try assertEqual(parsed["session"]?["output_audio_format"]?.stringValue, "pcm")
-            try assertEqual(parsed["session"]?["audio"]?["input"]?["format"]?.stringValue, "pcm")
-            try assertEqual(parsed["session"]?["audio"]?["output"]?["format"]?.stringValue, "pcm")
+            try assertNil(parsed["session"]?["input_audio_format"])
+            try assertNil(parsed["session"]?["output_audio_format"])
+            try assertEqual(parsed["session"]?["audio"]?["input"]?["format"]?["type"]?.stringValue, "pcm")
+            try assertEqual(parsed["session"]?["audio"]?["input"]?["format"]?["sample_rate"]?.intValue, 16_000)
+            try assertEqual(parsed["session"]?["audio"]?["output"]?["format"]?["type"]?.stringValue, "pcm")
+            try assertEqual(parsed["session"]?["audio"]?["output"]?["format"]?["sample_rate"]?.intValue, 24_000)
+            try assertEqual(parsed["session"]?["audio"]?["output"]?["voice"]?.stringValue, "Tina")
             try assertEqual(parsed["session"]?["turn_detection"]?["type"]?.stringValue, "semantic_vad")
+            try assertNil(parsed["session"]?["turn_detection"]?["eagerness"])
+            try assertEqual(parsed["session"]?["turn_detection"]?["threshold"]?.doubleValue ?? -1, 0.5, accuracy: 1e-6)
+            try assertEqual(parsed["session"]?["turn_detection"]?["prefix_padding_ms"]?.intValue, 300)
+            try assertEqual(parsed["session"]?["turn_detection"]?["silence_duration_ms"]?.intValue, 800)
+            try assertEqual(parsed["session"]?["turn_detection"]?["create_response"]?.boolValue, true)
             try assertEqual(parsed["session"]?["turn_detection"]?["interrupt_response"]?.boolValue, true)
             try assertEqual(parsed["session"]?["tools"]?.arrayValue?.count, 8)
 
@@ -244,25 +252,55 @@ public enum QwenRealtimeTestSuite {
         await runner.runAsync("QwenRealtimeTests.audioBeforeImageRuleAnd256KBCapInSessionController") {
             let config = QwenRealtimeConfiguration(workspaceID: "llm-test01", region: .beijing)
 
-            // Part A: When live camera provides an initial frame, Turn 1 MUST seed audio -> image BEFORE response.create!
+            // Part A: Strict handshake (`session.created` -> `session.update` -> `session.updated` ->
+            // audio -> image -> `conversation.item.create` even when `initialGoal == nil` -> `response.create`).
             let seededTransport = MockQwenTransport()
+            await seededTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_seed"}}"#)
+            await seededTransport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_seed"}}"#)
             let seededBridge = RealtimeMockHardwareBridge()
             let seededController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { seededTransport })
-            try await seededController.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999")
+            try await seededController.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999", initialGoal: nil)
             let seededSent = await seededTransport.sentEvents()
             let sUpdateIdx = seededSent.firstIndex { $0.contains("session.update") }
             let sAudioIdx = seededSent.firstIndex { $0.contains("input_audio_buffer.append") }
             let sImageIdx = seededSent.firstIndex { $0.contains("input_image_buffer.append") }
+            let sUserItemIdx = seededSent.firstIndex { $0.contains("conversation.item.create") && $0.contains("input_text") }
             let sRespIdx = seededSent.firstIndex { $0.contains("response.create") }
             try assertNotNil(sUpdateIdx)
             try assertNotNil(sAudioIdx)
             try assertNotNil(sImageIdx)
+            try assertNotNil(sUserItemIdx)
             try assertNotNil(sRespIdx)
-            try assertTrue(sUpdateIdx! < sAudioIdx! && sAudioIdx! < sImageIdx! && sImageIdx! < sRespIdx!)
+            try assertTrue(
+                sUpdateIdx! < sAudioIdx!
+                    && sAudioIdx! < sImageIdx!
+                    && sImageIdx! < sUserItemIdx!
+                    && sUserItemIdx! < sRespIdx!
+            )
             await seededController.stop()
+
+            // Part A2: If server rejects `session.update` with `error`, `startSession` MUST fail before `response.create`.
+            let badUpdateTransport = MockQwenTransport()
+            await badUpdateTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_bad"}}"#)
+            await badUpdateTransport.enqueueServerEvent(#"{"type":"error","error":{"code":"invalid_request","message":"bad audio schema"}}"#)
+            let badController = QwenRealtimeSessionController(bridge: seededBridge, transportFactory: { badUpdateTransport })
+            do {
+                try await badController.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999")
+                try fail("Expected startSession to fail on session.update error")
+            } catch let err as QwenRealtimeError {
+                if case .serverError(let code, _) = err {
+                    try assertEqual(code, "invalid_request")
+                } else {
+                    try fail("Wrong error: \(err)")
+                }
+            }
+            let badSent = await badUpdateTransport.sentEvents()
+            try assertFalse(badSent.contains { $0.contains("response.create") })
 
             // Part B: Without an initial camera frame, video frames MUST stay blocked until first audio chunk arrives.
             let transport = MockQwenTransport()
+            await transport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_b"}}"#)
+            await transport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_b"}}"#)
             let bridge = RealtimeMockHardwareBridge(initialObserveJPEG: Data())
             let controller = QwenRealtimeSessionController(bridge: bridge, transportFactory: { transport })
             try await controller.startSession(configuration: config, apiKey: "sk-unit_test_secret_99999")
@@ -308,6 +346,8 @@ public enum QwenRealtimeTestSuite {
             }
 
             let transport = MockQwenTransport()
+            await transport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_audio"}}"#)
+            await transport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_audio"}}"#)
             let bridge = RealtimeMockHardwareBridge()
             let sink = MediaSink()
 
@@ -346,6 +386,8 @@ public enum QwenRealtimeTestSuite {
 
         await runner.runAsync("QwenRealtimeTests.toolCallExecutionDedupeCapturePhotoPushAndFinish") {
             let transport = MockQwenTransport()
+            await transport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_tool"}}"#)
+            await transport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_tool"}}"#)
             let bridge = RealtimeMockHardwareBridge()
             let controller = QwenRealtimeSessionController(
                 bridge: bridge,
@@ -412,9 +454,10 @@ public enum QwenRealtimeTestSuite {
                 try assertEqual(err, .missingAPIKey)
             }
 
-            // 2. Successful handshake
+            // 2. Successful full handshake: session.created -> full session.update -> session.updated
             let okTransport = MockQwenTransport()
             await okTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_1"}}"#)
+            await okTransport.enqueueServerEvent(#"{"type":"session.updated","session":{"id":"sess_1"}}"#)
             let okMessage = try await QwenRealtimeSessionController.testConnection(
                 configuration: config,
                 apiKey: secret,
@@ -424,9 +467,13 @@ public enum QwenRealtimeTestSuite {
             try assertTrue(okMessage.contains("qwen3.8-omni-flash-realtime"))
             let okHeaders = await okTransport.headers()
             try assertEqual(okHeaders["Authorization"], "Bearer \(secret)")
+            let okSent = await okTransport.sentEvents()
+            try assertEqual(okSent.count, 1)
+            try assertTrue(okSent[0].contains("session.update") && okSent[0].contains("capture_shot") && okSent[0].contains("\"audio\""))
 
-            // 3. Server error with embedded secret -> redacted cleanly
+            // 3. Server error AFTER session.created MUST fail (never return early on session.created!) + redact secret
             let errTransport = MockQwenTransport()
+            await errTransport.enqueueServerEvent(#"{"type":"session.created","session":{"id":"sess_2"}}"#)
             await errTransport.enqueueServerEvent(
                 #"{"type":"error","error":{"code":"InvalidApiKey","message":"Rejected Bearer \#(secret)"}}"#
             )
@@ -446,6 +493,22 @@ public enum QwenRealtimeTestSuite {
                     try fail("Wrong error: \(err)")
                 }
             }
+
+            // 4. Silent hanging socket MUST unblock and throw `.connectionTimeout` promptly via `transport.close`.
+            let hangTransport = MockQwenTransport()
+            do {
+                _ = try await QwenRealtimeSessionController.testConnection(
+                    configuration: config,
+                    apiKey: secret,
+                    timeoutSeconds: 1.0,
+                    transportFactory: { hangTransport }
+                )
+                try fail("Expected connectionTimeout")
+            } catch let err as QwenRealtimeError {
+                try assertEqual(err, .connectionTimeout)
+            }
+            let hangCloses = await hangTransport.closeCount
+            try assertTrue(hangCloses >= 1)
 
             for entry in FuguangLog.recentEntries() {
                 try assertFalse(entry.contains(secret))

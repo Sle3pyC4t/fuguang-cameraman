@@ -45,6 +45,10 @@ public enum DiagnosticsAndHardwareMathTestSuite {
             try assertFalse(exported.contains("live_secret_token_42"))
             try assertFalse(exported.contains("supersecret999999"))
             try assertTrue(exported.contains("Fuguang Diagnostics (v4.0.3)"))
+
+            let prefixedExport = FuguangLog.exportDiagnosticsText(appVersion: "v4.0.18")
+            try assertTrue(prefixedExport.contains("Fuguang Diagnostics (v4.0.18)"))
+            try assertFalse(prefixedExport.contains("vv4.0.18"))
         }
 
         runner.run("DiagnosticsTests.fuguangLogRingBufferCapsAt200EntriesAndFormatsExport") {

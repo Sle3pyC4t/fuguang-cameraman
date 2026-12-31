@@ -111,9 +111,16 @@ public enum FuguangLog: Sendable {
     /// Formats the in-memory ring buffer into a plain-text diagnostics report safe for user sharing.
     public static func exportDiagnosticsText(appVersion: String = "") -> String {
         let timestamp = formattedTimestamp(Date())
-        let versionLine = appVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedVersion = appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedVersion: String
+        if trimmedVersion.hasPrefix("v") || trimmedVersion.hasPrefix("V") {
+            normalizedVersion = String(trimmedVersion.dropFirst())
+        } else {
+            normalizedVersion = trimmedVersion
+        }
+        let versionLine = normalizedVersion.isEmpty
             ? "Fuguang Diagnostics"
-            : "Fuguang Diagnostics (v\(appVersion.trimmingCharacters(in: .whitespacesAndNewlines)))"
+            : "Fuguang Diagnostics (v\(normalizedVersion))"
         let entries = recentEntries(limit: maxBufferedEntries)
         var lines: [String] = [
             "=== \(versionLine) ===",

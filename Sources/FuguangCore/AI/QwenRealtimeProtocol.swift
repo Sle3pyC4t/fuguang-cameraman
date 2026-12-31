@@ -11,8 +11,8 @@ public enum QwenRealtimeClientEvent: Sendable {
         return "evt_\(compact)"
     }
 
-    /// Encodes `session.update` configuring PCM16 audio formats (both top-level and nested `audio` keys for
-    /// Bailian compatibility), semantic VAD with barge-in (`interrupt_response`), voice, instructions, and flat tools.
+    /// Encodes `session.update` using Bailian's official nested `audio.{input,output}.format` PCM16 schema,
+    /// VAD with barge-in (`interrupt_response`), voice, instructions, and flat tool definitions.
     public static func sessionUpdate(
         instructions: String,
         voice: String = QwenRealtimeConfiguration.defaultVoice,
@@ -35,36 +35,31 @@ public enum QwenRealtimeClientEvent: Sendable {
             ])
         }
 
-        let turnDetection: AgentJSONValue = enableSemanticVAD
-            ? .object([
-                "type": .string("semantic_vad"),
-                "eagerness": .string("auto"),
-                "create_response": .bool(true),
-                "interrupt_response": .bool(interruptResponse)
-            ])
-            : .object([
-                "type": .string("server_vad"),
-                "threshold": .number(0.5),
-                "prefix_padding_ms": .number(300),
-                "silence_duration_ms": .number(600),
-                "create_response": .bool(true),
-                "interrupt_response": .bool(interruptResponse)
-            ])
+        let turnDetection: AgentJSONValue = .object([
+            "type": .string(enableSemanticVAD ? "semantic_vad" : "server_vad"),
+            "threshold": .number(0.5),
+            "prefix_padding_ms": .number(300),
+            "silence_duration_ms": .number(800),
+            "create_response": .bool(true),
+            "interrupt_response": .bool(interruptResponse)
+        ])
 
         var sessionObject: [String: AgentJSONValue] = [
             "modalities": .array(modalities.map { .string($0) }),
             "instructions": .string(instructions),
             "voice": .string(resolvedVoice),
-            "input_audio_format": .string("pcm"),
-            "output_audio_format": .string("pcm"),
             "audio": .object([
                 "input": .object([
-                    "format": .string("pcm"),
-                    "sample_rate": .number(16_000)
+                    "format": .object([
+                        "type": .string("pcm"),
+                        "sample_rate": .number(16_000)
+                    ])
                 ]),
                 "output": .object([
-                    "format": .string("pcm"),
-                    "sample_rate": .number(24_000),
+                    "format": .object([
+                        "type": .string("pcm"),
+                        "sample_rate": .number(24_000)
+                    ]),
                     "voice": .string(resolvedVoice)
                 ])
             ]),

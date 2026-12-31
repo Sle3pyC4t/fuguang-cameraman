@@ -78,30 +78,29 @@ public actor QwenRealtimeSessionController {
             let result = try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask {
                     try await transport.connect(url: url, headers: ["Authorization": "Bearer \(trimmedKey)"])
+
+                    // Step 1: Wait for server `session.created` (fail immediately on server `error`).
+                    try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: false)
+
+                    // Step 2: Send the exact production `session.update` schema (nested audio format + VAD + 8 tools).
                     let probe = QwenRealtimeClientEvent.sessionUpdate(
-                        instructions: "Connection probe.",
+                        instructions: "你是扶光实时摄影师，连接校验中。",
                         voice: configuration.voice,
-                        tools: [],
-                        modalities: ["text"]
+                        tools: AgentPromptBuilder.realtimeToolDefinitions,
+                        modalities: ["text", "audio"],
+                        enableSemanticVAD: true,
+                        interruptResponse: true
                     )
                     try await transport.send(text: probe)
 
-                    while !Task.isCancelled {
-                        let raw = try await transport.receive()
-                        switch QwenRealtimeServerEvent.decode(from: raw) {
-                        case .sessionCreated, .sessionUpdated:
-                            return "已连通通义实时服务（\(configuration.model)）"
-                        case .error(let code, let message):
-                            throw QwenRealtimeError.serverError(code: code, message: message)
-                        default:
-                            continue
-                        }
-                    }
-                    throw CancellationError()
+                    // Step 3: Strictly require server `session.updated` ACK before declaring connectivity healthy.
+                    try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: true)
+                    return "已连通通义实时服务（\(configuration.model)）"
                 }
 
                 group.addTask {
                     try await Task.sleep(nanoseconds: UInt64(clampedTimeout * 1_000_000_000))
+                    await transport.close(code: .goingAway, reason: "timeout")
                     throw QwenRealtimeError.connectionTimeout
                 }
 
@@ -128,6 +127,47 @@ public actor QwenRealtimeSessionController {
             FuguangLog.warning("Qwen-Omni connection test failed (\(host))", error: mapped, category: .network)
             throw mapped
         }
+    }
+
+    private static func awaitHandshakeEvent(
+        on transport: any QwenRealtimeTransport,
+        timeoutSeconds: Double,
+        expectUpdated: Bool
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: expectUpdated)
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(max(timeoutSeconds, 0.5) * 1_000_000_000))
+                await transport.close(code: .goingAway, reason: "timeout")
+                throw QwenRealtimeError.connectionTimeout
+            }
+            guard let _ = try await group.next() else {
+                throw QwenRealtimeError.connectionTimeout
+            }
+            group.cancelAll()
+        }
+    }
+
+    private static func awaitNextHandshakeEvent(
+        on transport: any QwenRealtimeTransport,
+        expectUpdated: Bool
+    ) async throws {
+        while !Task.isCancelled {
+            let raw = try await transport.receive()
+            switch QwenRealtimeServerEvent.decode(from: raw) {
+            case .sessionCreated where !expectUpdated:
+                return
+            case .sessionUpdated where expectUpdated:
+                return
+            case .error(let code, let message):
+                throw QwenRealtimeError.serverError(code: code, message: message)
+            default:
+                continue
+            }
+        }
+        throw CancellationError()
     }
 
     // MARK: - Session Lifecycle
@@ -177,6 +217,10 @@ public actor QwenRealtimeSessionController {
 
         do {
             try await activeTransport.connect(url: url, headers: ["Authorization": "Bearer \(trimmedKey)"])
+
+            // Strict Bailian handshake: wait for `session.created`, send `session.update`, wait for `session.updated`.
+            try await Self.awaitHandshakeEvent(on: activeTransport, timeoutSeconds: 6.0, expectUpdated: false)
+
             let instructions = AgentPromptBuilder.formatRealtimeSessionInstructions(
                 initialGoal: trimmedGoal,
                 actuator: ctx.actuator,
@@ -195,6 +239,7 @@ public actor QwenRealtimeSessionController {
                 interruptResponse: true
             )
             try await activeTransport.send(text: sessionPayload)
+            try await Self.awaitHandshakeEvent(on: activeTransport, timeoutSeconds: 6.0, expectUpdated: true)
 
             // Seed Turn 1 with a real live camera frame (strictly audio-before-image) so Qwen never opens blind.
             if let initialObservation = try? await bridge.observeScene(highRes: false),
@@ -205,9 +250,14 @@ public actor QwenRealtimeSessionController {
                 FuguangLog.debug("Qwen-Omni seeded Turn 1 with initial live camera frame", category: .network)
             }
 
+            // Always provide a user conversation item before `response.create` so Bailian never rejects empty input.
+            let openingUserText: String
             if let trimmedGoal, !trimmedGoal.isEmpty {
-                try await activeTransport.send(text: QwenRealtimeClientEvent.conversationUserTextCreate(text: trimmedGoal))
+                openingUserText = trimmedGoal
+            } else {
+                openingUserText = "我已经准备好了，请你先看看眼前画面，直接开口指挥我拍吧！"
             }
+            try await activeTransport.send(text: QwenRealtimeClientEvent.conversationUserTextCreate(text: openingUserText))
             try await activeTransport.send(text: QwenRealtimeClientEvent.responseCreate())
         } catch {
             await teardownCurrentTransport(notifyDisconnected: false)
