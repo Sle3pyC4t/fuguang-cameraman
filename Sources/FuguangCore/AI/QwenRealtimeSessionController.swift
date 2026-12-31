@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Full-Duplex Qwen-Omni Realtime Session Controller
 
@@ -111,12 +112,12 @@ public actor QwenRealtimeSessionController {
 
         FuguangLog.info("Testing Qwen-Omni realtime connection (\(host), model: \(configuration.model))", category: .network)
 
+        let didTimeout = OSAllocatedUnfairLock(initialState: false)
         do {
             let result = try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask {
                     try await transport.connect(url: url, headers: ["Authorization": "Bearer \(trimmedKey)"])
                     try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: false)
-
                     let probe = QwenRealtimeClientEvent.sessionUpdate(
                         instructions: "你是扶光实时摄影师，连接校验中。",
                         voice: configuration.voice,
@@ -129,16 +130,13 @@ public actor QwenRealtimeSessionController {
                     try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: true)
                     return "已连通通义实时服务（\(configuration.model)）"
                 }
-
                 group.addTask {
                     try await Task.sleep(nanoseconds: UInt64(clampedTimeout * 1_000_000_000))
+                    didTimeout.withLock { $0 = true }
                     await transport.close(code: .goingAway, reason: "timeout")
                     throw QwenRealtimeError.connectionTimeout
                 }
-
-                guard let first = try await group.next() else {
-                    throw QwenRealtimeError.connectionTimeout
-                }
+                guard let first = try await group.next() else { throw QwenRealtimeError.connectionTimeout }
                 group.cancelAll()
                 return first
             }
@@ -149,8 +147,8 @@ public actor QwenRealtimeSessionController {
         } catch {
             await transport.close(code: .normalClosure, reason: "test_failed")
             let mapped: QwenRealtimeError
-            if let qwenErr = error as? QwenRealtimeError { mapped = qwenErr }
-            else if error is CancellationError { mapped = .connectionTimeout }
+            if didTimeout.withLock({ $0 }) || error is CancellationError { mapped = .connectionTimeout }
+            else if let qwenErr = error as? QwenRealtimeError { mapped = qwenErr }
             else { mapped = .transportClosed(reason: error.localizedDescription) }
             FuguangLog.warning("Qwen-Omni connection test failed (\(host))", error: mapped, category: .network)
             throw mapped
@@ -162,15 +160,22 @@ public actor QwenRealtimeSessionController {
         timeoutSeconds: Double,
         expectUpdated: Bool
     ) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: expectUpdated) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(max(timeoutSeconds, 0.5) * 1_000_000_000))
-                await transport.close(code: .goingAway, reason: "timeout")
-                throw QwenRealtimeError.connectionTimeout
+        let didTimeout = OSAllocatedUnfairLock(initialState: false)
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try await Self.awaitNextHandshakeEvent(on: transport, expectUpdated: expectUpdated) }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(max(timeoutSeconds, 0.5) * 1_000_000_000))
+                    didTimeout.withLock { $0 = true }
+                    await transport.close(code: .goingAway, reason: "timeout")
+                    throw QwenRealtimeError.connectionTimeout
+                }
+                guard let _ = try await group.next() else { throw QwenRealtimeError.connectionTimeout }
+                group.cancelAll()
             }
-            guard let _ = try await group.next() else { throw QwenRealtimeError.connectionTimeout }
-            group.cancelAll()
+        } catch {
+            if didTimeout.withLock({ $0 }) { throw QwenRealtimeError.connectionTimeout }
+            throw error
         }
     }
 
