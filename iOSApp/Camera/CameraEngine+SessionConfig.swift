@@ -142,6 +142,7 @@ extension CameraEngine {
 
     internal nonisolated func reconfigureDeviceOnSessionQueue(position: AVCaptureDevice.Position) {
         detachKVOObservers()
+        latestFrameStore.clear()
         _ = configureSessionOnSessionQueue(position: position)
         if !isPausedForOverlay && !session.isRunning {
             session.startRunning()

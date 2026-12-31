@@ -18,6 +18,7 @@ extension CameraEngine {
     /// Switches between rear multi-camera system and front-facing camera.
     public func toggleCameraPosition() {
         let target: AVCaptureDevice.Position = (cameraPosition == .back) ? .front : .back
+        latestFrameStore.clear()
         cameraPosition = target
         isAEAFUserLocked = false
         previewRenderer.updateMirrored(target == .front)
@@ -36,6 +37,7 @@ extension CameraEngine {
         guard position == .front || position == .back else { return }
         guard cameraPosition != position else { return }
         _ = await setRearTorchLevel(0.0)
+        latestFrameStore.clear()
         cameraPosition = position
         isAEAFUserLocked = false
         previewRenderer.updateMirrored(position == .front)

@@ -9,18 +9,26 @@ extension FuguangAgentHardwareBridge {
 
     // MARK: - V5.0 Qwen-Omni Realtime Video Frame Pump
 
-    /// Captures a fresh upright viewfinder frame sized for V5.0 Qwen-Omni Realtime `input_image_buffer.append`
-    /// (`maxEdge: 640`, guaranteed raw JPEG `<= 150 KB` so Base64 stays strictly `<= 205 KB < 256 KB`).
-    public func captureRealtimeVideoFrameJPEG() async -> Data? {
-        let primaryPreset = ImageEncodingPreset(maxEdge: 640, jpegQuality: 0.72, detail: .low)
-        do {
-            let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: primaryPreset)
-            if encoded.jpegData.count <= 150_000 {
-                return encoded.jpegData
+    /// Waits briefly (up to `maxWaitMs`, default `600ms`) after `switchCamera(to:)` for the new camera's
+    /// ISP to emit its first fresh preview frame so immediate AI observation never fails `.previewFrameUnavailable`.
+    internal func waitForFreshCameraFrameAfterSwap(maxWaitMs: Int = 600) async {
+        let stepMs = 50
+        let maxSteps = max(1, maxWaitMs / stepMs)
+        for _ in 0..<maxSteps {
+            if cameraEngine.hasFreshPreviewFrameForCurrentCamera() || Task.isCancelled {
+                return
             }
-            let compactPreset = ImageEncodingPreset(maxEdge: 512, jpegQuality: 0.60, detail: .low)
-            let compact = try await cameraEngine.captureCurrentPreviewForAI(preset: compactPreset)
-            return compact.jpegData.count <= 150_000 ? compact.jpegData : nil
+            try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
+        }
+    }
+
+    /// Captures a fresh upright viewfinder frame sized for V5.1 Qwen-Omni Realtime `input_image_buffer.append`
+    /// in a single GPU pass (`maxEdge: 512`, `jpegQuality: 0.65`, typically `< 45 KB`).
+    public func captureRealtimeVideoFrameJPEG() async -> Data? {
+        let preset = ImageEncodingPreset(maxEdge: 512, jpegQuality: 0.65, detail: .low)
+        do {
+            let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: preset)
+            return encoded.jpegData.count <= 150_000 ? encoded.jpegData : nil
         } catch {
             FuguangLog.warning("Realtime video frame capture failed", error: error, category: .camera)
             return nil
@@ -195,30 +203,47 @@ extension FuguangAgentHardwareBridge {
         if desiredFormat != previousFormat {
             cameraEngine.setCaptureFormat(desiredFormat)
         }
+        var isShutterGateActive = true
+        onCaptureShutterGateChanged?(true)
         defer {
             if desiredFormat != previousFormat {
                 cameraEngine.setCaptureFormat(previousFormat)
             }
-            if savedTorchLevel > 0.01 {
-                Task { @MainActor [weak self] in
-                    _ = await self?.cameraEngine.setRearTorchLevel(savedTorchLevel)
-                }
+            if isShutterGateActive {
+                onCaptureShutterGateChanged?(false)
             }
         }
 
         let winningPhoto: CapturedPhoto
-        if style.isMultiFrameBurst {
-            let burstFrames = try await cameraEngine.captureBurst(count: 3, intervalSeconds: 0.16)
-            if let best = await Self.selectBestCandidFrame(from: burstFrames) {
-                winningPhoto = best
-            } else {
+        do {
+            if style.isMultiFrameBurst {
+                let burstFrames = try await cameraEngine.captureBurst(count: 3, intervalSeconds: 0.16)
+                if let best = await Self.selectBestCandidFrame(from: burstFrames) {
+                    winningPhoto = best
+                } else {
+                    cameraEngine.clearBurstBuffer()
+                    throw CameraEngineError.previewFrameUnavailable
+                }
+                // Immediately drop all other burst frames from memory.
                 cameraEngine.clearBurstBuffer()
-                throw CameraEngineError.previewFrameUnavailable
+            } else {
+                winningPhoto = try await cameraEngine.capturePhoto()
             }
-            // Immediately drop all other burst frames from memory.
-            cameraEngine.clearBurstBuffer()
-        } else {
-            winningPhoto = try await cameraEngine.capturePhoto()
+        } catch {
+            if savedTorchLevel > 0.01 && isStudioActive
+                && activeStudioLightMode == .rearTorch && cameraEngine.cameraPosition == .back {
+                _ = await cameraEngine.setRearTorchLevel(savedTorchLevel)
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            isShutterGateActive = false
+            onCaptureShutterGateChanged?(false)
+            throw error
+        }
+
+        let captureFinishedAt = ProcessInfo.processInfo.systemUptime
+        if savedTorchLevel > 0.01 && isStudioActive
+            && activeStudioLightMode == .rearTorch && cameraEngine.cameraPosition == .back {
+            _ = await cameraEngine.setRearTorchLevel(savedTorchLevel)
         }
 
         // 4. Persist winner to Photos library (non-fatal if unauthorized so Agent can still inspect).
@@ -237,6 +262,14 @@ extension FuguangAgentHardwareBridge {
 
         // Immediately release heavy 48MP RAW/HEIF bytes from CameraEngine after PhotoKit persistence.
         cameraEngine.releaseRawDataForLastCapturedPhoto()
+
+        // Ensure uplink shutter gate covers at least 250ms past physical shutter release.
+        let elapsedSinceCapture = ProcessInfo.processInfo.systemUptime - captureFinishedAt
+        if elapsedSinceCapture < 0.25 {
+            try? await Task.sleep(nanoseconds: UInt64((0.25 - elapsedSinceCapture) * 1_000_000_000))
+        }
+        isShutterGateActive = false
+        onCaptureShutterGateChanged?(false)
 
         let shot = CapturedAgentShot(
             shotID: winningPhoto.id.uuidString,

@@ -449,6 +449,9 @@ public enum FuguangTestRegistry {
         },
         TestSuiteDescriptor(id: "qwen_realtime", title: "V5.0 Qwen-Omni Realtime Protocol & Session") { runner in
             await QwenRealtimeTestSuite.runAll(&runner)
+        },
+        TestSuiteDescriptor(id: "qwen_realtime_sim", title: "V5.1 Qwen-Omni Behavioral Timeline Simulations") { runner in
+            await QwenRealtimeSimulationTestSuite.runAll(&runner)
         }
     ]
 

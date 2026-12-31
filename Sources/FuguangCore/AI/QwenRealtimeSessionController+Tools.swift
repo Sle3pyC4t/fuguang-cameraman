@@ -274,7 +274,10 @@ extension QwenRealtimeSessionController {
         if let plan = snapshot.shootPlan {
             snapshot.shootPlan = plan.recordingCapture(shotID: shot.shotID, planShotID: shot.planShotID ?? resolvedPlanID)
         }
-        snapshot.phase = .thinking
+        if !isPaused {
+            snapshot.latestSubtitle = "咔嚓！正在帮你看成片…"
+            snapshot.phase = .thinking
+        }
         await publishSnapshot()
         await bridge.playImmediatePostShutterComfort()
 

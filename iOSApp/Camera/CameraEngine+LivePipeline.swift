@@ -138,15 +138,31 @@ extension CameraEngine {
 
     // MARK: - Live Preview Frame Snapshot for DeepSeek AI Director & Preset Thumbnails
 
+    /// Maximum acceptable age (seconds) for cached preview frames sent to AI vision pipelines.
+    private nonisolated static let maxPreviewFrameAgeSeconds: TimeInterval = 1.5
+
+    /// Returns `true` once the active lens (`cameraPosition`) has delivered a fresh live preview frame
+    /// within `maxAgeSeconds` (used after `switchCamera(to:)` to wait for ISP warm-up before AI reads).
+    public func hasFreshPreviewFrameForCurrentCamera(maxAgeSeconds: TimeInterval = 1.5) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let frame = latestFrameStore.snapshotWithMetadata() else { return false }
+        return frame.cameraPosition == cameraPosition && (now - frame.timestamp) <= maxAgeSeconds
+    }
+
     /// Captures the latest live viewfinder frame downscaled to `maxEdge` (default `640px`), mirrored for
     /// front camera and rotated upright for physical gravity orientation (fast GPU downscale before readback).
     public func captureCurrentPreviewCGImage(maxEdge: CGFloat = 640) -> CGImage? {
-        guard let pixelBuffer = latestFrameStore.snapshot() else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let frame = latestFrameStore.snapshotWithMetadata(),
+              frame.cameraPosition == cameraPosition,
+              (now - frame.timestamp) <= Self.maxPreviewFrameAgeSeconds else {
+            return nil
+        }
         let isFront = (cameraPosition == .front)
         let physicalOrient = physicalOrientation
         let engine = gradingEngine
         return Self.renderOrientedPreviewCGImage(
-            from: pixelBuffer,
+            from: frame.pixelBuffer,
             maxEdge: maxEdge,
             isFrontCamera: isFront,
             physicalOrientation: physicalOrient,
@@ -162,14 +178,17 @@ extension CameraEngine {
         preset: ImageEncodingPreset = .viewfinder,
         annotatedSelection: UserSubjectSelection? = nil
     ) async throws -> EncodedImageResult {
-        guard let pixelBuffer = latestFrameStore.snapshot() else {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let frame = latestFrameStore.snapshotWithMetadata(),
+              frame.cameraPosition == cameraPosition,
+              (now - frame.timestamp) <= Self.maxPreviewFrameAgeSeconds else {
             throw CameraEngineError.previewFrameUnavailable
         }
         let isFront = (cameraPosition == .front)
         let physicalOrient = physicalOrientation
         let engine = gradingEngine
         let selectionSnapshot = annotatedSelection?.clamped()
-        let bufferBox = SendablePixelBufferBox(pixelBuffer: pixelBuffer)
+        let bufferBox = SendablePixelBufferBox(pixelBuffer: frame.pixelBuffer)
 
         return try await Task.detached(priority: .userInitiated) {
             try autoreleasepool {
@@ -273,12 +292,14 @@ extension CameraEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-        // 1. Zero-copy 60fps handoff to MetalPreviewRenderer and latest frame buffer.
-        latestFrameStore.store(pixelBuffer)
+        // 1. Zero-copy 60fps handoff to MetalPreviewRenderer and timestamped latest frame buffer.
+        let now = ProcessInfo.processInfo.systemUptime
+        let framePosition = (connection.inputPorts.first?.input as? AVCaptureDeviceInput)?.device.position
+            ?? cachedCameraPosition
+        latestFrameStore.store(pixelBuffer, cameraPosition: framePosition, timestamp: now)
         previewRenderer.enqueueFrame(pixelBuffer)
 
         // 2. Throttled 5fps (2fps in V4.0 Studio mode or under moderate thermal load, disabled under severe/background/suspended) Histogram + Vision masks (#112 P0-B).
-        let now = ProcessInfo.processInfo.systemUptime
         let (shouldDispatch, runMasks) = analysisState.withLock { state -> (Bool, Bool) in
             let tier = state.currentThermalTier
             let studioMode = state.isStudioThermalProfileActive

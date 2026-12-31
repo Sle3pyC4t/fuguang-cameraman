@@ -63,6 +63,9 @@
 		AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000540000000000000001 /* ViewfinderViewModel.swift */; };
 		AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000550000000000000001 /* RealtimeAudioEngine.swift */; };
 		AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000560000000000000001 /* SettingsQwenSection.swift */; };
+		AA1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */; };
+		AA1000580000000000000001 /* AgentStudioViewModel+Realtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */; };
+		AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000590000000000000001 /* AgentStudioView+Banners.swift */; };
 		AA2000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB2000010000000000000001 /* Assets.xcassets */; };
 		AA3000010000000000000001 /* FuguangCore in Frameworks */ = {isa = PBXBuildFile; productRef = FF1000010000000000000001 /* FuguangCore */; };
 		AA3000020000000000000001 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB3000010000000000000001 /* CoreMotion.framework */; };
@@ -128,6 +131,9 @@
 		BB1000540000000000000001 /* ViewfinderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderViewModel.swift; sourceTree = "<group>"; };
 		BB1000550000000000000001 /* RealtimeAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeAudioEngine.swift; sourceTree = "<group>"; };
 		BB1000560000000000000001 /* SettingsQwenSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsQwenSection.swift; sourceTree = "<group>"; };
+		BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RealtimeAudioEngine+CaptureDSP.swift"; sourceTree = "<group>"; };
+		BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioViewModel+Realtime.swift"; sourceTree = "<group>"; };
+		BB1000590000000000000001 /* AgentStudioView+Banners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioView+Banners.swift"; sourceTree = "<group>"; };
 		BB2000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB2000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB3000010000000000000001 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
@@ -234,8 +240,10 @@
 			isa = PBXGroup;
 			children = (
 				BB1000290000000000000001 /* AgentShootSummarySheet.swift */,
+				BB1000590000000000000001 /* AgentStudioView+Banners.swift */,
 				BB1000400000000000000001 /* AgentStudioView+Panels.swift */,
 				BB1000280000000000000001 /* AgentStudioView.swift */,
+				BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */,
 				BB1000410000000000000001 /* AgentStudioViewModel.swift */,
 			);
 			path = Agent;
@@ -305,6 +313,7 @@
 			isa = PBXGroup;
 			children = (
 				BB1000260000000000000001 /* FuguangVoiceDirector.swift */,
+				BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */,
 				BB1000550000000000000001 /* RealtimeAudioEngine.swift */,
 				BB1000160000000000000001 /* SpeechCommandRecognizer.swift */,
 			);
@@ -470,6 +479,9 @@
 				AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */,
 				AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */,
 				AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */,
+				AA1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift in Sources */,
+				AA1000580000000000000001 /* AgentStudioViewModel+Realtime.swift in Sources */,
+				AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

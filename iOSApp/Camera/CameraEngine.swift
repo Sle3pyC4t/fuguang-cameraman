@@ -253,11 +253,13 @@ public final class CameraEngine: NSObject, ObservableObject {
     /// Stops `AVCaptureSession` cleanly on `sessionQueue`.
     public func stopSession() {
         previewRenderer.setExternallyPaused(true)
+        latestFrameStore.clear()
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             if self.session.isRunning {
                 self.session.stopRunning()
             }
+            self.latestFrameStore.clear()
             Task { @MainActor [weak self] in
                 self?.isSessionRunning = false
             }
@@ -268,12 +270,14 @@ public final class CameraEngine: NSObject, ObservableObject {
     /// (`DarkroomScreen` / `BurstPickerView`) occupies the display (P0-3 fix).
     public func pauseForOverlay() {
         previewRenderer.setExternallyPaused(true)
+        latestFrameStore.clear()
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.isPausedForOverlay = true
             if self.session.isRunning {
                 self.session.stopRunning()
             }
+            self.latestFrameStore.clear()
             Task { @MainActor [weak self] in
                 self?.isSessionRunning = false
             }

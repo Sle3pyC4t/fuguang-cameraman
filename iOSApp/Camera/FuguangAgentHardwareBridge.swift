@@ -49,6 +49,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     /// Optional callback invoked after each captured shot is persisted to Photos.
     public var onPhotoPersisted: (@MainActor @Sendable (CapturedAgentShot) -> Void)?
 
+    /// Optional callback toggled `true` around physical shutter capture (+ 250ms tail) so
+    /// `RealtimeAudioEngine` can gate uplink audio and prevent shutter clicks from triggering VAD.
+    public var onCaptureShutterGateChanged: (@MainActor @Sendable (Bool) -> Void)?
+
     // MARK: - Private State
 
     internal var latestSnapshot: AgentSessionSnapshot = .idle()
@@ -127,7 +131,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         let target: AVCaptureDevice.Position = (cameraEngine.cameraPosition == .back) ? .front : .back
         activeStudioLightMode = .off
         activeStudioLightIntensity = 0.0
+        syncStudioLightSnapshot()
         await cameraEngine.switchCamera(to: target)
+        await waitForFreshCameraFrameAfterSwap()
         motionTracker.isFrontCamera = (target == .front)
         refreshThermalProfileForCurrentLens()
         await dockKit.resyncSystemTrackingAfterCameraSwap()

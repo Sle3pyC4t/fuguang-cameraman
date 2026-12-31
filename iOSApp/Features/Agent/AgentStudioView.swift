@@ -44,6 +44,14 @@ public struct AgentStudioView: View {
                 ambientEdgeAndFillLayer(snapshot: snap)
                     .allowsHitTesting(false)
 
+                // 0.5 Crisp Shutter Flash Feedback on Agent Capture
+                if viewModel.shutterFlashOpacity > 0.001 {
+                    Color.white
+                        .opacity(viewModel.shutterFlashOpacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+
                 // 1. Gravity-Rotated Studio Monitor Chrome
                 ZStack {
                     // Tap-to-dismiss scrim when Shoot Plan checklist is expanded
@@ -220,7 +228,7 @@ public struct AgentStudioView: View {
                 .shadow(color: .black.opacity(0.65), radius: 12, y: 4)
             }
             .buttonStyle(.plain)
-        } else if viewModel.isListeningForBargeIn || snapshot.phase == .listening {
+        } else if viewModel.isListeningForBargeIn || (!viewModel.isUsingQwenRealtime && snapshot.phase == .listening) {
             VStack(spacing: 8) {
                 ZStack {
                     Circle()

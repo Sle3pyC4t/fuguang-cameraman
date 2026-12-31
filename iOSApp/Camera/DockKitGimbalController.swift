@@ -322,8 +322,9 @@ public final class DockKitGimbalController: ObservableObject {
             throw DockKitGimbalError.notConnected
         }
 
+        let originYawDeg = latestYawDeg
         let targetAngles = DockKitAxisMapper.safeSweepTargetYawDegrees(
-            currentYawDeg: 0.0,
+            currentYawDeg: originYawDeg,
             limits: axisLimits
         )
 
@@ -340,12 +341,12 @@ public final class DockKitGimbalController: ObservableObject {
 
         var keyframes: [AgentScanKeyframe] = []
         keyframes.reserveCapacity(targetAngles.count)
-        var currentOffsetDeg = 0.0
+        var trackedYawDeg = originYawDeg
 
         do {
             for targetAngle in targetAngles {
                 try Task.checkCancellation()
-                let deltaYaw = targetAngle - currentOffsetDeg
+                let deltaYaw = targetAngle - trackedYawDeg
                 if abs(deltaYaw) >= 1.0 {
                     _ = try await moveRelative(
                         yawDeltaDeg: deltaYaw,
@@ -353,24 +354,26 @@ public final class DockKitGimbalController: ObservableObject {
                         cameraPosition: cameraPosition,
                         durationSeconds: 0.65
                     )
-                    currentOffsetDeg = targetAngle
+                    trackedYawDeg = targetAngle
                 }
 
                 try Task.checkCancellation()
                 let jpegData = try await captureFrame()
+                let relativeYaw = targetAngle - originYawDeg
                 keyframes.append(
                     AgentScanKeyframe(
-                        yawDegrees: targetAngle,
+                        yawDegrees: relativeYaw,
                         jpegData: jpegData,
-                        note: DockKitAxisMapper.scanDirectionNote(for: targetAngle)
+                        note: DockKitAxisMapper.scanDirectionNote(for: relativeYaw)
                     )
                 )
             }
         } catch {
-            if abs(currentOffsetDeg) >= 1.0, isConnected {
+            let returnDelta = originYawDeg - trackedYawDeg
+            if abs(returnDelta) >= 1.0, isConnected {
                 do {
                     _ = try await moveRelative(
-                        yawDeltaDeg: -currentOffsetDeg,
+                        yawDeltaDeg: returnDelta,
                         pitchDeltaDeg: 0.0,
                         cameraPosition: cameraPosition,
                         durationSeconds: 0.65
@@ -382,10 +385,11 @@ public final class DockKitGimbalController: ObservableObject {
             throw error
         }
 
-        if abs(currentOffsetDeg) >= 1.0, isConnected {
+        let returnDelta = originYawDeg - trackedYawDeg
+        if abs(returnDelta) >= 1.0, isConnected {
             do {
                 _ = try await moveRelative(
-                    yawDeltaDeg: -currentOffsetDeg,
+                    yawDeltaDeg: returnDelta,
                     pitchDeltaDeg: 0.0,
                     cameraPosition: cameraPosition,
                     durationSeconds: 0.65

@@ -29,26 +29,28 @@ public enum RealtimeAudioError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Full-duplex CoreAudio engine for `qwen3.8-omni-flash-realtime` (V5.0).
+/// Full-duplex CoreAudio engine for `qwen3.8-omni-flash-realtime` (V5.1).
 ///
 /// - Uses `AVAudioSession` `.playAndRecord` + `mode: .voiceChat` + `setVoiceProcessingEnabled(true)`
 ///   for Apple hardware AEC & far-field beamforming, forcing `.speaker` unless Bluetooth/wired earbuds are routed.
-/// - Resamples mic input via `AVAudioConverter` into steady ~100ms (`3,200`-byte) 16 kHz mono Int16 PCM chunks.
-/// - Schedules incoming 24 kHz mono Int16 PCM chunks as 24 kHz Float32 buffers on `AVAudioPlayerNode` for
-///   click-free mixer resampling, with `< 20ms` `flushPlayback()` on barge-in.
+/// - Installs an adaptive `format: nil` input tap handling multi-channel VPIO layouts, resamples to 16 kHz mono
+///   Int16 PCM (`~100ms` / `3,200`-byte chunks), applies speaker-only residual echo gating and physical shutter gating,
+///   and derives `micAudioLevel` strictly from post-conversion 16 kHz output (see `+CaptureDSP.swift`).
+/// - Schedules incoming 24 kHz mono Int16 PCM chunks as 24 kHz Float32 buffers on `AVAudioPlayerNode` with
+///   `< 20ms` `flushPlayback()` on barge-in and exact `onPlaybackDrained` notification.
 @MainActor
 public final class RealtimeAudioEngine: ObservableObject {
 
-    @Published public private(set) var isRunning: Bool = false
+    @Published public internal(set) var isRunning: Bool = false
     @Published public var isMuted: Bool = false {
         didSet {
             audioTapState.withLock { $0.isMuted = isMuted }
             if isMuted { micAudioLevel = 0.0 }
         }
     }
-    @Published public private(set) var isPlayingRemoteAudio: Bool = false
-    @Published public private(set) var micAudioLevel: Float = 0.0
-    @Published public private(set) var lastErrorMessage: String?
+    @Published public internal(set) var isPlayingRemoteAudio: Bool = false
+    @Published public internal(set) var micAudioLevel: Float = 0.0
+    @Published public internal(set) var lastErrorMessage: String?
 
     /// When `true` (`.publicSpace` policy), suppresses loudspeaker playback unless personal
     /// Bluetooth/wired earbuds are routed, keeping live subtitles visible silently.
@@ -60,43 +62,75 @@ public final class RealtimeAudioEngine: ObservableObject {
         }
     }
 
+    /// Thread-safe physical shutter gate: when `true`, silences uplink PCM during camera shutter
+    /// release and its trailing acoustic tail so shutter clicks never trigger cloud VAD barge-in.
+    public nonisolated var isCaptureGated: Bool {
+        get { audioTapState.read(\.isCaptureGated) }
+        set { audioTapState.withLock { $0.isCaptureGated = newValue } }
+    }
+
     /// Invoked off `@MainActor` with steady `3,200`-byte (~100ms) 16 kHz mono Int16 PCM chunks.
     public var onCapturedPCM16Chunk: (@Sendable (Data) -> Void)? {
         get { audioTapState.read(\.onChunk) }
         set { audioTapState.withLock { $0.onChunk = newValue } }
     }
 
-    private nonisolated static let captureSampleRate: Double = 16_000.0
-    private nonisolated static let playbackSampleRate: Double = 24_000.0
-    private nonisolated static let captureChunkBytes: Int = 3_200
-    private nonisolated static let levelPublishIntervalSeconds: TimeInterval = 1.0 / 15.0
+    /// Invoked on `@MainActor` when all scheduled 24 kHz remote playback buffers finish draining naturally.
+    public var onPlaybackDrained: (@MainActor @Sendable () -> Void)?
 
-    private struct AudioTapState {
+    internal nonisolated static let captureSampleRate: Double = 16_000.0
+    internal nonisolated static let playbackSampleRate: Double = 24_000.0
+    internal nonisolated static let captureChunkBytes: Int = 3_200
+    internal nonisolated static let levelPublishIntervalSeconds: TimeInterval = 1.0 / 15.0
+    internal nonisolated static let speakerOutputVolume: Float = 0.82
+    internal nonisolated static let echoGateSilenceDBFS: Float = -28.0
+    internal nonisolated static let echoGatePassDBFS: Float = -22.0
+    internal nonisolated static let playbackTailGuardSeconds: TimeInterval = 0.25
+    internal nonisolated static let converterWarningThrottleSeconds: TimeInterval = 3.0
+    internal static let configDebounceNanoseconds: UInt64 = 150_000_000
+    internal static let configRebuildWindowSeconds: TimeInterval = 5.0
+    internal static let maxConfigRebuildsPerWindow: Int = 3
+    internal static let diagnosticsHeartbeatNanoseconds: UInt64 = 10_000_000_000
+
+    internal struct AudioTapState {
         var isMuted: Bool = false
+        var isCaptureGated: Bool = false
+        var isHeadsetRouted: Bool = false
+        var isPlayingRemoteAudio: Bool = false
+        var lastPlaybackActivityUptime: TimeInterval = 0.0
         var onChunk: (@Sendable (Data) -> Void)?
         var pcmAccumulator: Data = Data()
         var lastLevelPublishUptime: TimeInterval = 0.0
+        var lastConverterWarningUptime: TimeInterval = 0.0
         var converter: AVAudioConverter?
         var targetFormat: AVAudioFormat?
+        var windowAudioChunksSent: Int = 0
+        var windowPeakRMS: Float = 0.0
+        var windowConverterErrors: Int = 0
+        var windowEchoGatedFrames: Int = 0
+        var windowPlaybackChunks: Int = 0
     }
 
-    private struct PlaybackState {
+    internal struct PlaybackState {
         var generation: UInt64 = 0
         var scheduledBufferCount: Int = 0
     }
 
-    private let audioEngine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
-    private let playbackFloat24kFormat: AVAudioFormat?
-    private let audioTapState = LockedState(AudioTapState())
-    private let playbackState = LockedState(PlaybackState())
-    private let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
+    internal let audioEngine = AVAudioEngine()
+    internal let playerNode = AVAudioPlayerNode()
+    internal let playbackFloat24kFormat: AVAudioFormat?
+    internal let audioTapState = LockedState(AudioTapState())
+    internal let playbackState = LockedState(PlaybackState())
+    internal let lifecycleObservers = LockedState<[NSObjectProtocol]>([])
 
-    private var isPlayerAttached: Bool = false
-    private var isTapInstalled: Bool = false
-    private var isReconfiguring: Bool = false
-    private var lastGraphConfigureUptime: TimeInterval = 0.0
-    private var engineStartGeneration: UInt64 = 0
+    internal var isPlayerAttached: Bool = false
+    internal var isTapInstalled: Bool = false
+    internal var isReconfiguring: Bool = false
+    internal var lastGraphConfigureUptime: TimeInterval = 0.0
+    internal var engineStartGeneration: UInt64 = 0
+    internal var configRebuildTimestamps: [TimeInterval] = []
+    internal var pendingConfigRebuildTask: Task<Void, Never>?
+    internal var diagnosticsHeartbeatTask: Task<Void, Never>?
 
     public init() {
         self.playbackFloat24kFormat = AVAudioFormat(
@@ -109,6 +143,8 @@ public final class RealtimeAudioEngine: ObservableObject {
     }
 
     deinit {
+        pendingConfigRebuildTask?.cancel()
+        diagnosticsHeartbeatTask?.cancel()
         let tokens = lifecycleObservers.withLock { current -> [NSObjectProtocol] in
             let copy = current
             current = []
@@ -137,11 +173,19 @@ public final class RealtimeAudioEngine: ObservableObject {
         FuguangSoundEngine.shared.setSuppressedForSpeech(true)
         do {
             try activateVoiceChatAudioSession()
-            try configureAndStartEngineGraph()
+            try configureAndStartEngineGraph(resetEngine: false)
             isRunning = true
-            FuguangLog.info("RealtimeAudioEngine started (16kHz in / 24kHz out, voiceChat AEC)", category: .voice)
+            configRebuildTimestamps.removeAll(keepingCapacity: true)
+            startDiagnosticsHeartbeat()
+            let inputNode = audioEngine.inputNode
+            let hwFormat = inputNode.outputFormat(forBus: 0)
+            let headset = isPersonalHeadsetRouted()
+            FuguangLog.info(
+                "RealtimeAudioEngine started (vpio=\(inputNode.isVoiceProcessingEnabled), hw=\(Int(hwFormat.sampleRate))Hz/\(hwFormat.channelCount)ch, headset=\(headset), vol=\(String(format: "%.2f", audioEngine.mainMixerNode.outputVolume)))",
+                category: .voice
+            )
         } catch {
-            teardownEngineGraph(deactivateSession: true)
+            teardownEngineGraph(deactivateSession: true, resetEngine: true)
             lastErrorMessage = error.localizedDescription
             FuguangLog.error("RealtimeAudioEngine start failed", error: error, category: .voice)
             throw error
@@ -150,26 +194,36 @@ public final class RealtimeAudioEngine: ObservableObject {
 
     public func stop() {
         engineStartGeneration &+= 1
-        teardownEngineGraph(deactivateSession: true)
+        pendingConfigRebuildTask?.cancel()
+        pendingConfigRebuildTask = nil
+        diagnosticsHeartbeatTask?.cancel()
+        diagnosticsHeartbeatTask = nil
+        guard isRunning || isTapInstalled || isPlayerAttached else { return }
+        teardownEngineGraph(deactivateSession: true, resetEngine: true)
         isRunning = false
         isPlayingRemoteAudio = false
         micAudioLevel = 0.0
+        configRebuildTimestamps.removeAll(keepingCapacity: false)
         FuguangLog.info("RealtimeAudioEngine stopped", category: .voice)
     }
 
     // MARK: - 24 kHz Remote Audio Playback & Instant Barge-In Flush
 
-    public func enqueuePlaybackPCM16_24kHz(_ pcmData: Data) {
-        guard isRunning, !pcmData.isEmpty, let format = playbackFloat24kFormat else { return }
+    /// Schedules a 24 kHz mono Int16 PCM chunk on `playerNode`.
+    /// Returns `true` ONLY when a buffer was actually scheduled for audible playback, and `false`
+    /// when dropped (e.g. `.publicSpace` loudspeaker suppression without headset, engine stopped, or empty).
+    @discardableResult
+    public func enqueuePlaybackPCM16_24kHz(_ pcmData: Data) -> Bool {
+        guard isRunning, !pcmData.isEmpty, let format = playbackFloat24kFormat else { return false }
         if suppressLoudspeakerOutput && !isPersonalHeadsetRouted() {
-            return
+            return false
         }
         let sampleCount = pcmData.count / MemoryLayout<Int16>.size
-        guard sampleCount > 0 else { return }
+        guard sampleCount > 0 else { return false }
 
         let frameCount = AVAudioFrameCount(sampleCount)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
-              let floatChannel = buffer.floatChannelData?[0] else { return }
+              let floatChannel = buffer.floatChannelData?[0] else { return false }
         buffer.frameLength = frameCount
 
         pcmData.withUnsafeBytes { rawBytes in
@@ -182,22 +236,33 @@ public final class RealtimeAudioEngine: ObservableObject {
         }
 
         if !audioEngine.isRunning {
+            guard isTapInstalled && isPlayerAttached else {
+                scheduleDebouncedConfigRecovery()
+                return false
+            }
             do {
                 try audioEngine.start()
             } catch {
                 FuguangLog.warning("RealtimeAudioEngine restart before playback failed", error: error, category: .voice)
-                return
+                scheduleDebouncedConfigRecovery()
+                return false
             }
         }
         if !playerNode.isPlaying { playerNode.play() }
 
+        let now = ProcessInfo.processInfo.systemUptime
         let activeGen = playbackState.withLock { state -> UInt64 in
             state.scheduledBufferCount += 1
             return state.generation
         }
+        audioTapState.withLock { state in
+            state.isPlayingRemoteAudio = true
+            state.lastPlaybackActivityUptime = now
+            state.windowPlaybackChunks += 1
+        }
         if !isPlayingRemoteAudio { isPlayingRemoteAudio = true }
 
-        playerNode.scheduleBuffer(buffer) { [weak self] in
+        playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self = self else { return }
             let drained = self.playbackState.withLock { state -> Bool in
                 guard state.generation == activeGen else { return false }
@@ -205,20 +270,40 @@ public final class RealtimeAudioEngine: ObservableObject {
                 return state.scheduledBufferCount == 0
             }
             if drained {
+                let drainTime = ProcessInfo.processInfo.systemUptime
+                self.audioTapState.withLock { state in
+                    state.isPlayingRemoteAudio = false
+                    state.lastPlaybackActivityUptime = drainTime
+                }
                 Task { @MainActor [weak self] in
                     guard let self = self else { return }
-                    if self.playbackState.read({ $0.scheduledBufferCount == 0 }) && self.isPlayingRemoteAudio {
-                        self.isPlayingRemoteAudio = false
+                    if self.playbackState.read({ $0.scheduledBufferCount == 0 }) {
+                        let wasPlaying = self.isPlayingRemoteAudio
+                        if wasPlaying {
+                            self.isPlayingRemoteAudio = false
+                        }
+                        if self.isRunning && wasPlaying {
+                            self.onPlaybackDrained?()
+                        }
                     }
                 }
             }
         }
+        return true
     }
 
     public func flushPlayback() {
+        let now = ProcessInfo.processInfo.systemUptime
         playbackState.withLock { state in
             state.generation &+= 1
             state.scheduledBufferCount = 0
+        }
+        audioTapState.withLock { state in
+            if state.isPlayingRemoteAudio {
+                state.isPlayingRemoteAudio = false
+                // Shorten post-barge-in room reverb tail to 80ms so user's opening syllable passes cleanly.
+                state.lastPlaybackActivityUptime = now - (Self.playbackTailGuardSeconds - 0.08)
+            }
         }
         if isPlayerAttached {
             playerNode.stop()
@@ -251,25 +336,28 @@ public final class RealtimeAudioEngine: ObservableObject {
         #endif
     }
 
-    private func activateVoiceChatAudioSession() throws {
+    internal func activateVoiceChatAudioSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(
                 .playAndRecord,
                 mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+                options: [.defaultToSpeaker, .allowBluetooth]
             )
             try session.setPreferredIOBufferDuration(0.02)
             try session.setActive(true)
             enforceSpeakerRouteIfNoHeadset()
+            syncRouteStateForTapAndMixer()
         } catch {
             throw RealtimeAudioError.audioSessionFailed(error.localizedDescription)
         }
+        #else
+        syncRouteStateForTapAndMixer()
         #endif
     }
 
-    private func isPersonalHeadsetRouted() -> Bool {
+    internal func isPersonalHeadsetRouted() -> Bool {
         #if os(iOS)
         return AVAudioSession.sharedInstance().currentRoute.outputs.contains { output in
             switch output.portType {
@@ -282,25 +370,37 @@ public final class RealtimeAudioEngine: ObservableObject {
         #endif
     }
 
-    private func enforceSpeakerRouteIfNoHeadset() {
+    internal func enforceSpeakerRouteIfNoHeadset() {
         #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
         guard !isPersonalHeadsetRouted() else { return }
+        if session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) {
+            return
+        }
         do {
-            try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+            try session.overrideOutputAudioPort(.speaker)
         } catch {
             FuguangLog.warning("RealtimeAudioEngine speaker route override failed", error: error, category: .voice)
         }
         #endif
     }
 
-    private func configureAndStartEngineGraph() throws {
-        teardownEngineGraph(deactivateSession: false)
+    internal func syncRouteStateForTapAndMixer() {
+        let headset = isPersonalHeadsetRouted()
+        audioTapState.withLock { $0.isHeadsetRouted = headset }
+        audioEngine.mainMixerNode.outputVolume = headset ? 1.0 : Self.speakerOutputVolume
+    }
+
+    internal func configureAndStartEngineGraph(resetEngine: Bool) throws {
+        teardownEngineGraph(deactivateSession: false, resetEngine: resetEngine)
 
         let inputNode = audioEngine.inputNode
-        do {
-            try inputNode.setVoiceProcessingEnabled(true)
-        } catch {
-            FuguangLog.warning("Voice processing AEC unavailable; continuing with standard I/O", error: error, category: .voice)
+        if !inputNode.isVoiceProcessingEnabled {
+            do {
+                try inputNode.setVoiceProcessingEnabled(true)
+            } catch {
+                FuguangLog.warning("Voice processing AEC unavailable; continuing with standard I/O", error: error, category: .voice)
+            }
         }
 
         guard let playbackFormat = playbackFloat24kFormat else {
@@ -309,6 +409,7 @@ public final class RealtimeAudioEngine: ObservableObject {
         audioEngine.attach(playerNode)
         isPlayerAttached = true
         audioEngine.connect(playerNode, to: audioEngine.mainMixerNode, format: playbackFormat)
+        syncRouteStateForTapAndMixer()
 
         let hwFormat = inputNode.outputFormat(forBus: 0)
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
@@ -319,20 +420,26 @@ public final class RealtimeAudioEngine: ObservableObject {
             sampleRate: Self.captureSampleRate,
             channels: 1,
             interleaved: true
-        ), let converter = AVAudioConverter(from: hwFormat, to: target16kFormat) else {
+        ) else {
             throw RealtimeAudioError.converterCreationFailed
         }
 
         audioTapState.withLock { state in
-            state.converter = converter
+            state.converter = nil
             state.targetFormat = target16kFormat
             state.pcmAccumulator = Data()
             state.pcmAccumulator.reserveCapacity(Self.captureChunkBytes * 2)
             state.lastLevelPublishUptime = 0.0
+            state.lastConverterWarningUptime = 0.0
+            state.windowAudioChunksSent = 0
+            state.windowPeakRMS = 0.0
+            state.windowConverterErrors = 0
+            state.windowEchoGatedFrames = 0
+            state.windowPlaybackChunks = 0
         }
 
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             self?.processCapturedInputBuffer(buffer)
         }
         isTapInstalled = true
@@ -347,7 +454,7 @@ public final class RealtimeAudioEngine: ObservableObject {
         }
     }
 
-    private func teardownEngineGraph(deactivateSession: Bool) {
+    internal func teardownEngineGraph(deactivateSession: Bool, resetEngine: Bool) {
         playbackState.withLock { state in
             state.generation &+= 1
             state.scheduledBufferCount = 0
@@ -363,11 +470,12 @@ public final class RealtimeAudioEngine: ObservableObject {
             isPlayerAttached = false
         }
         if audioEngine.isRunning { audioEngine.stop() }
-        audioEngine.reset()
+        if resetEngine { audioEngine.reset() }
 
         audioTapState.withLock { state in
             state.converter = nil
             state.targetFormat = nil
+            state.isPlayingRemoteAudio = false
             state.pcmAccumulator.removeAll(keepingCapacity: false)
         }
 
@@ -385,111 +493,80 @@ public final class RealtimeAudioEngine: ObservableObject {
         }
     }
 
-    // MARK: - Off-Main 16 kHz PCM16 Resampling & Chunking
+    // MARK: - Debounced Route, Interruption & Configuration Recovery
 
-    private nonisolated func processCapturedInputBuffer(_ inputBuffer: AVAudioPCMBuffer) {
-        let rms = Self.computeNormalizedAudioLevel(from: inputBuffer)
-        let now = ProcessInfo.processInfo.systemUptime
-
-        let (chunksToEmit, shouldPublishLevel, callback): ([Data], Bool, (@Sendable (Data) -> Void)?) =
-            audioTapState.withLock { state in
-                if state.isMuted { return ([], false, nil) }
-
-                let publishLevel = (now - state.lastLevelPublishUptime) >= Self.levelPublishIntervalSeconds
-                if publishLevel { state.lastLevelPublishUptime = now }
-
-                guard let targetFormat = state.targetFormat,
-                      inputBuffer.frameLength > 0 else { return ([], publishLevel, nil) }
-
-                let activeConverter: AVAudioConverter
-                if let existing = state.converter, existing.inputFormat == inputBuffer.format {
-                    activeConverter = existing
-                } else if let rebuilt = AVAudioConverter(from: inputBuffer.format, to: targetFormat) {
-                    state.converter = rebuilt
-                    activeConverter = rebuilt
-                } else {
-                    return ([], publishLevel, nil)
-                }
-
-                let ratio = Self.captureSampleRate / max(inputBuffer.format.sampleRate, 1.0)
-                let cap = max(1, AVAudioFrameCount(ceil(Double(inputBuffer.frameLength) * ratio)) + 16)
-                guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap) else {
-                    return ([], publishLevel, nil)
-                }
-
-                var providedInput = false
-                var convertError: NSError?
-                let status = activeConverter.convert(to: outputBuffer, error: &convertError) { _, outStatus in
-                    if providedInput { outStatus.pointee = .noDataNow; return nil }
-                    providedInput = true
-                    outStatus.pointee = .haveData
-                    return inputBuffer
-                }
-
-                guard status != .error, convertError == nil, outputBuffer.frameLength > 0,
-                      let int16Data = outputBuffer.int16ChannelData?[0] else {
-                    return ([], publishLevel, nil)
-                }
-
-                let byteCount = Int(outputBuffer.frameLength) * MemoryLayout<Int16>.size
-                state.pcmAccumulator.append(
-                    UnsafeBufferPointer(start: UnsafeRawPointer(int16Data).assumingMemoryBound(to: UInt8.self), count: byteCount)
-                )
-
-                var readyChunks: [Data] = []
-                while state.pcmAccumulator.count >= Self.captureChunkBytes {
-                    readyChunks.append(Data(state.pcmAccumulator.prefix(Self.captureChunkBytes)))
-                    state.pcmAccumulator.removeFirst(Self.captureChunkBytes)
-                }
-                return (readyChunks, publishLevel, state.onChunk)
-            }
-
-        if let callback = callback {
-            for chunk in chunksToEmit { callback(chunk) }
-        }
-        if shouldPublishLevel {
-            Task { @MainActor [weak self] in
-                guard let self = self, self.isRunning, !self.isMuted else { return }
-                self.micAudioLevel = rms
-            }
-        }
-    }
-
-    private nonisolated static func computeNormalizedAudioLevel(from buffer: AVAudioPCMBuffer) -> Float {
-        let frameLength = Int(buffer.frameLength)
-        guard frameLength > 0 else { return 0.0 }
-        var sumSquares: Float = 0.0
-        if let floatChannel = buffer.floatChannelData?[0] {
-            for i in 0..<frameLength { sumSquares += floatChannel[i] * floatChannel[i] }
-        } else if let int16Channel = buffer.int16ChannelData?[0] {
-            let scale: Float = 1.0 / 32_768.0
-            for i in 0..<frameLength {
-                let s = Float(int16Channel[i]) * scale
-                sumSquares += s * s
-            }
-        } else {
-            return 0.0
-        }
-        return min(max(sqrt(sumSquares / Float(frameLength)) * 5.0, 0.0), 1.0)
-    }
-
-    // MARK: - Route, Interruption & Configuration Recovery
-
-    private func handleEngineConfigurationChange() {
+    internal func scheduleDebouncedConfigRecovery() {
         guard isRunning, !isReconfiguring else { return }
-        // Ignore the asynchronous self-triggered config notification posted by `setVoiceProcessingEnabled(true)`.
         let elapsedSinceConfig = ProcessInfo.processInfo.systemUptime - lastGraphConfigureUptime
-        if audioEngine.isRunning && elapsedSinceConfig < 0.45 {
+        if elapsedSinceConfig < 0.45 && audioEngine.isRunning {
             return
         }
+
+        pendingConfigRebuildTask?.cancel()
+        pendingConfigRebuildTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.configDebounceNanoseconds)
+            guard !Task.isCancelled, let self = self, self.isRunning, !self.isReconfiguring else { return }
+            self.performConfigRecovery()
+        }
+    }
+
+    private func performConfigRecovery() {
+        let now = ProcessInfo.processInfo.systemUptime
+        configRebuildTimestamps.removeAll { (now - $0) > Self.configRebuildWindowSeconds }
+        guard configRebuildTimestamps.count < Self.maxConfigRebuildsPerWindow else {
+            FuguangLog.warning(
+                "RealtimeAudioEngine suppressed config rebuild (hit cap \(Self.maxConfigRebuildsPerWindow) in \(Int(Self.configRebuildWindowSeconds))s)",
+                category: .voice
+            )
+            return
+        }
+        configRebuildTimestamps.append(now)
+
+        let elapsedSinceConfig = now - lastGraphConfigureUptime
+        if elapsedSinceConfig < 0.45 && isTapInstalled && isPlayerAttached {
+            if !audioEngine.isRunning {
+                do {
+                    audioEngine.prepare()
+                    try audioEngine.start()
+                    if !playerNode.isPlaying { playerNode.play() }
+                    syncRouteStateForTapAndMixer()
+                    FuguangLog.info("RealtimeAudioEngine resumed engine after VPIO init without full rebuild", category: .voice)
+                    return
+                } catch {
+                    FuguangLog.warning("RealtimeAudioEngine lightweight VPIO resume failed; reconnecting graph", error: error, category: .voice)
+                }
+            } else {
+                return
+            }
+        }
+
         isReconfiguring = true
         defer { isReconfiguring = false }
-        FuguangLog.info("RealtimeAudioEngine rebuilding graph after route/configuration change", category: .voice)
+        FuguangLog.info("RealtimeAudioEngine reconnecting graph after route/configuration change", category: .voice)
+        do {
+            try configureAndStartEngineGraph(resetEngine: false)
+        } catch {
+            FuguangLog.warning("RealtimeAudioEngine lightweight reconnect failed; retrying with reset", error: error, category: .voice)
+            do {
+                try configureAndStartEngineGraph(resetEngine: true)
+            } catch {
+                FuguangLog.error("RealtimeAudioEngine graph rebuild failed", error: error, category: .voice)
+                lastErrorMessage = error.localizedDescription
+                stop()
+            }
+        }
+    }
+
+    private func handleAudioInterruptionEnded() {
+        guard isRunning, !isReconfiguring else { return }
+        isReconfiguring = true
+        defer { isReconfiguring = false }
         do {
             try activateVoiceChatAudioSession()
-            try configureAndStartEngineGraph()
+            try configureAndStartEngineGraph(resetEngine: false)
+            FuguangLog.info("RealtimeAudioEngine recovered after audio interruption", category: .voice)
         } catch {
-            FuguangLog.error("RealtimeAudioEngine graph rebuild failed", error: error, category: .voice)
+            FuguangLog.error("RealtimeAudioEngine interruption recovery failed", error: error, category: .voice)
             lastErrorMessage = error.localizedDescription
             stop()
         }
@@ -501,7 +578,7 @@ public final class RealtimeAudioEngine: ObservableObject {
 
         tokens.append(
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: audioEngine, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.handleEngineConfigurationChange() }
+                Task { @MainActor [weak self] in self?.scheduleDebouncedConfigRecovery() }
             }
         )
 
@@ -515,6 +592,7 @@ public final class RealtimeAudioEngine: ObservableObject {
                     } else {
                         self.enforceSpeakerRouteIfNoHeadset()
                     }
+                    self.syncRouteStateForTapAndMixer()
                 }
             }
         )
@@ -528,7 +606,7 @@ public final class RealtimeAudioEngine: ObservableObject {
                         self.flushPlayback()
                         if self.audioEngine.isRunning { self.audioEngine.pause() }
                     } else if type == .ended {
-                        self.handleEngineConfigurationChange()
+                        self.handleAudioInterruptionEnded()
                     }
                 }
             }

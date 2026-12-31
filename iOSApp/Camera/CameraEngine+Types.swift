@@ -242,13 +242,27 @@ internal struct SendablePixelBufferBox: @unchecked Sendable {
     let pixelBuffer: CVPixelBuffer
 }
 
+internal struct LatestFrameSnapshot: @unchecked Sendable {
+    let pixelBuffer: CVPixelBuffer
+    let timestamp: TimeInterval
+    let cameraPosition: AVCaptureDevice.Position
+}
+
 internal final class LatestFrameStore: @unchecked Sendable {
     internal let lock = NSLock()
     internal var pixelBuffer: CVPixelBuffer?
+    internal var timestamp: TimeInterval = 0.0
+    internal var cameraPosition: AVCaptureDevice.Position = .unspecified
 
-    func store(_ buffer: CVPixelBuffer) {
+    func store(
+        _ buffer: CVPixelBuffer,
+        cameraPosition: AVCaptureDevice.Position,
+        timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
         lock.lock()
         pixelBuffer = buffer
+        self.cameraPosition = cameraPosition
+        self.timestamp = timestamp
         lock.unlock()
     }
 
@@ -256,6 +270,25 @@ internal final class LatestFrameStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return pixelBuffer
+    }
+
+    func snapshotWithMetadata() -> LatestFrameSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let buffer = pixelBuffer else { return nil }
+        return LatestFrameSnapshot(
+            pixelBuffer: buffer,
+            timestamp: timestamp,
+            cameraPosition: cameraPosition
+        )
+    }
+
+    func clear() {
+        lock.lock()
+        pixelBuffer = nil
+        timestamp = 0.0
+        cameraPosition = .unspecified
+        lock.unlock()
     }
 }
 

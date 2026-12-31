@@ -423,6 +423,9 @@ public struct ViewfinderScreen: View {
                 cancelVerificationAndResetRound()
                 cancelInFlightDirectorAnalysis()
             }
+            if viewModel.appCameraMode == .aiPhotographer {
+                Task { await agentViewModel.handleModalSheetChanged(isPresented: hasModal) }
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if viewModel.appCameraMode == .aiPhotographer && (phase != .active || viewModel.activeCover == nil) {

@@ -553,6 +553,8 @@ extension CameraEngine {
                 && $0.height == photoOutput.maxPhotoDimensions.height
         })
 
+        let effectiveAllowFlash = allowFlash && device.torchMode != .on && !device.isTorchActive
+
         // 1. Apple ProRAW (iPhone 18 Pro)
         if format == .proRAW,
            photoOutput.isAppleProRAWEnabled,
@@ -564,7 +566,7 @@ extension CameraEngine {
             if isMaxPhotoDimValid {
                 settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
             }
-            applyConfiguredFlashMode(to: settings, allowFlash: allowFlash)
+            applyConfiguredFlashMode(to: settings, allowFlash: effectiveAllowFlash)
             attachThumbnailPreviewFormat(to: settings)
             return (settings, true, true)
         }
@@ -578,7 +580,7 @@ extension CameraEngine {
            }) {
             let settings = AVCapturePhotoSettings(rawPixelFormatType: bayerRAWFormat)
             settings.photoQualityPrioritization = .speed
-            applyConfiguredFlashMode(to: settings, allowFlash: allowFlash)
+            applyConfiguredFlashMode(to: settings, allowFlash: effectiveAllowFlash)
             attachThumbnailPreviewFormat(to: settings)
             return (settings, true, false)
         }
@@ -592,7 +594,7 @@ extension CameraEngine {
         }
 
         settings.photoQualityPrioritization = .quality
-        applyConfiguredFlashMode(to: settings, allowFlash: allowFlash)
+        applyConfiguredFlashMode(to: settings, allowFlash: effectiveAllowFlash)
         attachThumbnailPreviewFormat(to: settings)
 
         if photoOutput.isDepthDataDeliveryEnabled {

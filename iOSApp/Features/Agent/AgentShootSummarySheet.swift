@@ -92,14 +92,21 @@ public struct AgentShootSummarySheet: View {
     // MARK: - Wrap Summary Card
 
     private var wrapSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let hasShots = !winningShots.isEmpty
+        let allSavedToPhotos = hasShots && winningShots.allSatisfy { $0.phAssetLocalID != nil }
+        let badgeIcon = hasShots ? (allSavedToPhotos ? "checkmark.circle.fill" : "exclamationmark.triangle.fill") : "photo.on.rectangle"
+        let badgeColor = hasShots ? (allSavedToPhotos ? emerald : Color("AccentColor")) : Color.white.opacity(0.68)
+        let badgeText = hasShots
+            ? (allSavedToPhotos ? "✓ 精选已自动存入系统相册" : "未开启相册权限，请前往设置授权保存")
+            : "暂未拍到成片"
+        return VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: badgeIcon)
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(emerald)
-                    Text("✓ 精选已自动存入系统相册")
+                        .foregroundStyle(badgeColor)
+                    Text(badgeText)
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(emerald)
+                        .foregroundStyle(badgeColor)
                     Spacer()
                     Text("精选 \(winningShots.count) 张 · 共拍 \(snapshot.capturedCount) 张")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -113,7 +120,7 @@ public struct AgentShootSummarySheet: View {
                 if let goal = snapshot.shootPlan?.missionGoal, !goal.isEmpty {
                     return "围绕「\(goal)」已完成拍摄，下面是我为你挑出状态和光线最在线的成片。"
                 }
-                return "这组已经挑出表现最稳的成片，点任意一张即可直接进暗房做一拍三境精修。"
+                return "这组已经挑出表现最稳的成片，点任意一张即可一键洗三版大片。"
             }()
 
             Text(summaryText)

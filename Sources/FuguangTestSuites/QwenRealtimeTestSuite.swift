@@ -197,11 +197,12 @@ public enum QwenRealtimeTestSuite {
             try assertEqual(parsed["session"]?["audio"]?["output"]?["format"]?["type"]?.stringValue, "pcm")
             try assertEqual(parsed["session"]?["audio"]?["output"]?["format"]?["sample_rate"]?.intValue, 24_000)
             try assertEqual(parsed["session"]?["audio"]?["output"]?["voice"]?.stringValue, "Tina")
-            try assertEqual(parsed["session"]?["turn_detection"]?["type"]?.stringValue, "semantic_vad")
+            try assertEqual(parsed["session"]?["input_audio_transcription"]?["model"]?.stringValue, "qwen3-asr-flash-realtime")
+            try assertEqual(parsed["session"]?["turn_detection"]?["type"]?.stringValue, "server_vad")
             try assertNil(parsed["session"]?["turn_detection"]?["eagerness"])
-            try assertEqual(parsed["session"]?["turn_detection"]?["threshold"]?.doubleValue ?? -1, 0.5, accuracy: 1e-6)
+            try assertEqual(parsed["session"]?["turn_detection"]?["threshold"]?.doubleValue ?? -1, 0.45, accuracy: 1e-6)
             try assertEqual(parsed["session"]?["turn_detection"]?["prefix_padding_ms"]?.intValue, 300)
-            try assertEqual(parsed["session"]?["turn_detection"]?["silence_duration_ms"]?.intValue, 800)
+            try assertEqual(parsed["session"]?["turn_detection"]?["silence_duration_ms"]?.intValue, 650)
             try assertEqual(parsed["session"]?["turn_detection"]?["create_response"]?.boolValue, true)
             try assertEqual(parsed["session"]?["turn_detection"]?["interrupt_response"]?.boolValue, true)
             try assertEqual(parsed["session"]?["tools"]?.arrayValue?.count, 8)
@@ -355,7 +356,7 @@ public enum QwenRealtimeTestSuite {
                 bridge: bridge,
                 transportFactory: { transport },
                 callbacks: QwenRealtimeCallbacks(
-                    onAudioDelta: { await sink.append($0) },
+                    onAudioDelta: { await sink.append($0); return true },
                     onBargeInFlushAudio: { await sink.flush() }
                 )
             )
@@ -530,6 +531,8 @@ public enum QwenRealtimeTestSuite {
                 try assertTrue(prompt.contains("screenRing"))
                 try assertTrue(prompt.contains("45°"))
                 try assertTrue(prompt.contains("眼镜"))
+                try assertTrue(prompt.contains("往前探"))
+                try assertTrue(prompt.contains("最多只说 1 次"))
                 try assertFalse(prompt.contains("这束窗光打在侧脸上绝了"))
             }
             try assertTrue(AgentPromptBuilder.realtimeSystemPrompt.contains("countdown_from: 0"))

@@ -12,13 +12,14 @@ public enum QwenRealtimeClientEvent: Sendable {
     }
 
     /// Encodes `session.update` using Bailian's official nested `audio.{input,output}.format` PCM16 schema,
-    /// VAD with barge-in (`interrupt_response`), voice, instructions, and flat tool definitions.
+    /// `qwen3-asr-flash-realtime` user-speech transcription, VAD (`server_vad` by default for crisp short-utterance
+    /// response) with barge-in (`interrupt_response`), voice, instructions, and flat tool definitions.
     public static func sessionUpdate(
         instructions: String,
         voice: String = QwenRealtimeConfiguration.defaultVoice,
         tools: [AgentToolDefinition] = [],
         modalities: [String] = ["text", "audio"],
-        enableSemanticVAD: Bool = true,
+        enableSemanticVAD: Bool = false,
         interruptResponse: Bool = true,
         eventID: String = nextEventID()
     ) -> String {
@@ -35,19 +36,31 @@ public enum QwenRealtimeClientEvent: Sendable {
             ])
         }
 
-        let turnDetection: AgentJSONValue = .object([
-            "type": .string(enableSemanticVAD ? "semantic_vad" : "server_vad"),
-            "threshold": .number(0.5),
-            "prefix_padding_ms": .number(300),
-            "silence_duration_ms": .number(800),
-            "create_response": .bool(true),
-            "interrupt_response": .bool(interruptResponse)
-        ])
+        let turnDetection: AgentJSONValue = enableSemanticVAD
+            ? .object([
+                "type": .string("semantic_vad"),
+                "threshold": .number(0.5),
+                "prefix_padding_ms": .number(300),
+                "silence_duration_ms": .number(800),
+                "create_response": .bool(true),
+                "interrupt_response": .bool(interruptResponse)
+            ])
+            : .object([
+                "type": .string("server_vad"),
+                "threshold": .number(0.45),
+                "prefix_padding_ms": .number(300),
+                "silence_duration_ms": .number(650),
+                "create_response": .bool(true),
+                "interrupt_response": .bool(interruptResponse)
+            ])
 
         var sessionObject: [String: AgentJSONValue] = [
             "modalities": .array(modalities.map { .string($0) }),
             "instructions": .string(instructions),
             "voice": .string(resolvedVoice),
+            "input_audio_transcription": .object([
+                "model": .string("qwen3-asr-flash-realtime")
+            ]),
             "audio": .object([
                 "input": .object([
                     "format": .object([
@@ -191,12 +204,14 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
     case speechStarted(itemID: String?)
     case speechStopped(itemID: String?)
     case inputAudioTranscriptionCompleted(itemID: String?, transcript: String)
+    case inputAudioTranscriptionFailed(itemID: String?, errorMessage: String?)
     case responseCreated(responseID: String?)
-    case responseDone(responseID: String?, status: String?)
+    case responseDone(responseID: String?, status: String?, errorMessage: String?)
     case audioDelta(responseID: String?, itemID: String?, pcm24kData: Data)
     case audioDone(responseID: String?, itemID: String?)
     case transcriptDelta(responseID: String?, itemID: String?, delta: String)
     case transcriptDone(responseID: String?, itemID: String?, text: String)
+    case messageItemDone(responseID: String?, itemID: String?, text: String)
     case functionCallItemAdded(callID: String, name: String, itemID: String?)
     case functionCallArgumentsDelta(callID: String, delta: String)
     case functionCallArgumentsDone(callID: String, name: String?, arguments: String)
@@ -243,12 +258,27 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
             let transcript = object["transcript"]?.stringValue ?? ""
             return .inputAudioTranscriptionCompleted(itemID: itemID, transcript: transcript)
 
+        case "conversation.item.input_audio_transcription.failed":
+            let rawErr = object["error"]?["message"]?.stringValue
+                ?? object["message"]?.stringValue
+            let redacted = rawErr.flatMap { msg -> String? in
+                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : FuguangLog.redactSecrets(trimmed)
+            }
+            return .inputAudioTranscriptionFailed(itemID: itemID, errorMessage: redacted)
+
         case "response.created":
             return .responseCreated(responseID: responseID)
 
         case "response.done":
             let status = object["response"]?["status"]?.stringValue
-            return .responseDone(responseID: responseID, status: status)
+            let rawErr = object["response"]?["status_details"]?["error"]?["message"]?.stringValue
+                ?? object["response"]?["status_details"]?["reason"]?.stringValue
+            let redacted = rawErr.flatMap { msg -> String? in
+                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : FuguangLog.redactSecrets(trimmed)
+            }
+            return .responseDone(responseID: responseID, status: status, errorMessage: redacted)
 
         case "response.audio.delta", "response.output_audio.delta":
             let b64 = object["delta"]?.stringValue ?? ""
@@ -301,19 +331,28 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
             )
 
         case "response.output_item.done":
-            guard let item = object["item"]?.objectValue,
-                  item["type"]?.stringValue == "function_call",
-                  let callID = item["call_id"]?.stringValue, !callID.isEmpty,
-                  let name = item["name"]?.stringValue, !name.isEmpty else {
+            guard let item = object["item"]?.objectValue else {
                 return .ignored(type: eventType)
             }
-            let args = serializedArguments(from: item["arguments"])
-            return .functionCallItemDone(
-                callID: callID,
-                name: name,
-                arguments: args,
-                itemID: item["id"]?.stringValue
-            )
+            let itemType = item["type"]?.stringValue ?? ""
+            if itemType == "function_call",
+               let callID = item["call_id"]?.stringValue, !callID.isEmpty,
+               let name = item["name"]?.stringValue, !name.isEmpty {
+                let args = serializedArguments(from: item["arguments"])
+                return .functionCallItemDone(
+                    callID: callID,
+                    name: name,
+                    arguments: args,
+                    itemID: item["id"]?.stringValue
+                )
+            }
+            if itemType == "message" {
+                let extracted = extractMessageContentText(from: item["content"])
+                if !extracted.isEmpty {
+                    return .messageItemDone(responseID: responseID, itemID: item["id"]?.stringValue, text: extracted)
+                }
+            }
+            return .ignored(type: eventType)
 
         case "error":
             let errObj = object["error"]?.objectValue
@@ -326,6 +365,16 @@ public enum QwenRealtimeServerEvent: Equatable, Sendable {
         default:
             return .ignored(type: eventType)
         }
+    }
+
+    private static func extractMessageContentText(from value: AgentJSONValue?) -> String {
+        guard let parts = value?.arrayValue else { return "" }
+        let pieces: [String] = parts.compactMap { part in
+            let raw = part["transcript"]?.stringValue ?? part["text"]?.stringValue
+            let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return pieces.joined(separator: " ")
     }
 
     private static func serializedArguments(from value: AgentJSONValue?) -> String {
