@@ -56,6 +56,13 @@ public struct ImageEncodingPreset: Sendable, Equatable {
         jpegQuality: 0.65,
         detail: .low
     )
+
+    /// Route-A fast multimodal agent upload (`V6.0`): 448px max edge, JPEG 0.55 (~18–30 KB), detail "low".
+    public static let agentFast = ImageEncodingPreset(
+        maxEdge: 448,
+        jpegQuality: 0.55,
+        detail: .low
+    )
 }
 
 public struct EncodedImageResult: Sendable, Equatable {

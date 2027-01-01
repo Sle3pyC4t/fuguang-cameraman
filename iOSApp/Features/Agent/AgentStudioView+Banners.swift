@@ -91,21 +91,15 @@ extension AgentStudioView {
     // MARK: - Status Banners (44pt HIG Targets + Specular Obsidian Glass)
 
     internal var resumePausedBanner: some View {
-        let isDropped = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected
-        let accent = isDropped ? FuguangColor.opticalCrimson : FuguangColor.brassGold
-        return HStack(spacing: 10) {
-            Image(systemName: isDropped ? "wifi.exclamationmark" : "pause.circle.fill")
-                .foregroundStyle(accent)
-            Text(
-                isDropped
-                    ? "连接已断开，已保留 \(viewModel.snapshot.capturedCount) 张成片"
-                    : "上次拍摄已保留（\(viewModel.snapshot.capturedCount) 张）"
-            )
-            .font(.caption.weight(.medium))
-            .foregroundStyle(FuguangColor.ivoryShutter)
-            .lineLimit(1)
+        HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(FuguangColor.brassGold)
+            Text("上次拍摄已保留（\(viewModel.snapshot.capturedCount) 张）")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(FuguangColor.ivoryShutter)
+                .lineLimit(1)
             Spacer(minLength: 4)
-            Button(isDropped ? "重新连接" : "继续拍摄") {
+            Button("继续拍摄") {
                 Task { await viewModel.resumePausedSession() }
             }
             .font(.caption.weight(.semibold))
@@ -120,7 +114,7 @@ extension AgentStudioView {
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
-        .fuguangGlassCapsule(accent: accent, strokeWidth: FuguangMetric.hairline)
+        .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
     }
 
     internal var missingAPIKeyBanner: some View {
@@ -246,17 +240,17 @@ internal struct ShootPlanChecklistCard: View {
     }
 }
 
-// MARK: - Isolated <=15Hz 5-Bar Harmonic Optical Mic Meter (Zero Parent AgentStudioView Redraws!)
+// MARK: - Isolated 5-Bar Harmonic Optical Mic Meter & Live STT Leaf (Zero Parent Redraws!)
 
 @MainActor
-internal struct RealtimeMicLevelLeaf: View {
-    @ObservedObject var realtimeAudio: RealtimeAudioEngine
+internal struct SpeechMicLevelLeaf: View {
+    @ObservedObject var speechRecognizer: SpeechCommandRecognizer
     let tint: Color
 
     private let weights: [CGFloat] = [0.55, 0.85, 1.0, 0.82, 0.58]
 
     var body: some View {
-        let clamped = CGFloat(min(max(realtimeAudio.micAudioLevel, 0.08), 1.0))
+        let clamped = CGFloat(min(max(speechRecognizer.audioLevel, 0.08), 1.0))
         HStack(spacing: 2) {
             ForEach(Array(weights.enumerated()), id: \.offset) { _, weight in
                 Capsule()
@@ -265,6 +259,37 @@ internal struct RealtimeMicLevelLeaf: View {
             }
         }
         .frame(height: 12)
-        .animation(.easeOut(duration: 0.08), value: realtimeAudio.micAudioLevel)
+        .animation(.easeOut(duration: 0.08), value: speechRecognizer.audioLevel)
+    }
+}
+
+@MainActor
+internal struct StudioVoiceListeningLeaf: View {
+    @ObservedObject var voiceDirector: FuguangVoiceDirector
+    let accent: Color
+
+    var body: some View {
+        let transcript = voiceDirector.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 8) {
+            Image(systemName: "waveform")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent)
+
+            SpeechMicLevelLeaf(
+                speechRecognizer: voiceDirector.speechRecognizer,
+                tint: accent
+            )
+
+            Text(transcript.isEmpty ? "正在听你说…" : "你：\(transcript)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(FuguangColor.ivoryShutter)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 36)
+        .fuguangGlassCapsule(accent: accent, strokeWidth: FuguangMetric.hairline)
+        .padding(.horizontal, 24)
     }
 }

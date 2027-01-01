@@ -447,14 +447,8 @@ public enum FuguangTestRegistry {
         TestSuiteDescriptor(id: "diagnostics_hardware_math", title: "V4.0.3 Diagnostics, DockKit Math & Voice Echo") { runner in
             await DiagnosticsAndHardwareMathTestSuite.runAll(&runner)
         },
-        TestSuiteDescriptor(id: "qwen_realtime", title: "V5.0 Qwen-Omni Realtime Protocol & Session") { runner in
-            await QwenRealtimeTestSuite.runAll(&runner)
-        },
-        TestSuiteDescriptor(id: "qwen_realtime_sim", title: "V5.1 Qwen-Omni Behavioral Timeline Simulations") { runner in
-            await QwenRealtimeSimulationTestSuite.runAll(&runner)
-        },
-        TestSuiteDescriptor(id: "qwen_vision_critic", title: "V5.2 Dual-Brain Vision Critic & Safety Nets") { runner in
-            await QwenVisionCriticTestSuite.runAll(&runner)
+        TestSuiteDescriptor(id: "bailian_route_a", title: "V6.0 Route-A Bailian Multimodal Agent & Qwen3-TTS") { runner in
+            await BailianAgentRouteATestSuite.runAll(&runner)
         }
     ]
 

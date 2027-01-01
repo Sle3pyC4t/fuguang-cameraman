@@ -16,22 +16,7 @@ extension FuguangAgentHardwareBridge {
             .appendingPathComponent("fuguang-session-shots", isDirectory: true)
     }
 
-    // MARK: - V5.2 Action Toasts & Film LUT Helpers
-
-    internal func emitActionToast(_ message: String, lookLabel: String? = nil) {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if let lookLabel = lookLabel {
-            let cleanLook = lookLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-            activeLookLabel = cleanLook.isEmpty ? nil : cleanLook
-        }
-        activeToolToast = trimmed
-        activeToolToastTimestamp = ProcessInfo.processInfo.systemUptime
-        emitTransientSnapshot { snapshot in
-            snapshot.activeLookLabel = activeLookLabel
-            snapshot.activeToolToast = trimmed
-        }
-    }
+    // MARK: - V5.2 Film LUT Helpers
 
     internal func applyFilmLUT(idOrName raw: String) -> (note: String, lookLabel: String?)? {
         let lower = raw.lowercased()

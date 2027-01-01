@@ -61,10 +61,9 @@
 		AA1000520000000000000001 /* LockedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000520000000000000001 /* LockedState.swift */; };
 		AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000530000000000000001 /* DarkroomViewModel.swift */; };
 		AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000540000000000000001 /* ViewfinderViewModel.swift */; };
-		AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000550000000000000001 /* RealtimeAudioEngine.swift */; };
+		AA1000550000000000000001 /* StreamingPCMPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000550000000000000001 /* StreamingPCMPlayer.swift */; };
 		AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000560000000000000001 /* SettingsQwenSection.swift */; };
-		AA1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */; };
-		AA1000580000000000000001 /* AgentStudioViewModel+Realtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */; };
+		AA1000580000000000000001 /* AgentStudioViewModel+Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000580000000000000001 /* AgentStudioViewModel+Media.swift */; };
 		AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000590000000000000001 /* AgentStudioView+Banners.swift */; };
 		AA1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift */; };
 		AA1000610000000000000001 /* AgentShootSummarySheet+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000610000000000000001 /* AgentShootSummarySheet+Components.swift */; };
@@ -132,10 +131,9 @@
 		BB1000520000000000000001 /* LockedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockedState.swift; sourceTree = "<group>"; };
 		BB1000530000000000000001 /* DarkroomViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomViewModel.swift; sourceTree = "<group>"; };
 		BB1000540000000000000001 /* ViewfinderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewfinderViewModel.swift; sourceTree = "<group>"; };
-		BB1000550000000000000001 /* RealtimeAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeAudioEngine.swift; sourceTree = "<group>"; };
+		BB1000550000000000000001 /* StreamingPCMPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingPCMPlayer.swift; sourceTree = "<group>"; };
 		BB1000560000000000000001 /* SettingsQwenSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsQwenSection.swift; sourceTree = "<group>"; };
-		BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RealtimeAudioEngine+CaptureDSP.swift"; sourceTree = "<group>"; };
-		BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioViewModel+Realtime.swift"; sourceTree = "<group>"; };
+		BB1000580000000000000001 /* AgentStudioViewModel+Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioViewModel+Media.swift"; sourceTree = "<group>"; };
 		BB1000590000000000000001 /* AgentStudioView+Banners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentStudioView+Banners.swift"; sourceTree = "<group>"; };
 		BB1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuguangAgentHardwareBridge+SessionMedia.swift"; sourceTree = "<group>"; };
 		BB1000610000000000000001 /* AgentShootSummarySheet+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentShootSummarySheet+Components.swift"; sourceTree = "<group>"; };
@@ -260,7 +258,7 @@
 				BB1000590000000000000001 /* AgentStudioView+Banners.swift */,
 				BB1000400000000000000001 /* AgentStudioView+Panels.swift */,
 				BB1000280000000000000001 /* AgentStudioView.swift */,
-				BB1000580000000000000001 /* AgentStudioViewModel+Realtime.swift */,
+				BB1000580000000000000001 /* AgentStudioViewModel+Media.swift */,
 				BB1000410000000000000001 /* AgentStudioViewModel.swift */,
 			);
 			path = Agent;
@@ -330,9 +328,8 @@
 			isa = PBXGroup;
 			children = (
 				BB1000260000000000000001 /* FuguangVoiceDirector.swift */,
-				BB1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift */,
-				BB1000550000000000000001 /* RealtimeAudioEngine.swift */,
 				BB1000160000000000000001 /* SpeechCommandRecognizer.swift */,
+				BB1000550000000000000001 /* StreamingPCMPlayer.swift */,
 			);
 			path = Speech;
 			sourceTree = "<group>";
@@ -494,10 +491,9 @@
 				AA1000520000000000000001 /* LockedState.swift in Sources */,
 				AA1000530000000000000001 /* DarkroomViewModel.swift in Sources */,
 				AA1000540000000000000001 /* ViewfinderViewModel.swift in Sources */,
-				AA1000550000000000000001 /* RealtimeAudioEngine.swift in Sources */,
+				AA1000550000000000000001 /* StreamingPCMPlayer.swift in Sources */,
 				AA1000560000000000000001 /* SettingsQwenSection.swift in Sources */,
-				AA1000570000000000000001 /* RealtimeAudioEngine+CaptureDSP.swift in Sources */,
-				AA1000580000000000000001 /* AgentStudioViewModel+Realtime.swift in Sources */,
+				AA1000580000000000000001 /* AgentStudioViewModel+Media.swift in Sources */,
 				AA1000590000000000000001 /* AgentStudioView+Banners.swift in Sources */,
 				AA1000600000000000000001 /* FuguangAgentHardwareBridge+SessionMedia.swift in Sources */,
 				AA1000610000000000000001 /* AgentShootSummarySheet+Components.swift in Sources */,

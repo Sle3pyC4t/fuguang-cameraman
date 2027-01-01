@@ -10,59 +10,40 @@ import MediaPlayer
 import UIKit
 #endif
 
-/// Full-room authoritative studio voice & hands-free VAD listener for the V4.0 Autonomous Agent.
+/// Studio voice director & hands-free VAD listener for the V6.0 Route-A Autonomous Agent.
 ///
-/// Production invariants (V4.0):
-/// - **Zero Earpiece Trap**: Explicitly calls `overrideOutputAudioPort(.speaker)` whenever no Bluetooth
-///   headset/AirPods output is active, re-verifying on `AVAudioSession.routeChangeNotification`.
-/// - **Public-Space Courtesy**: When `environmentPolicy == .publicSpace` and no Bluetooth earbuds/headphones
-///   are routed, suppresses loudspeaker TTS cleanly (showing visual subtitles only).
-/// - **Anti-Echo Pipeline**: Stops mic before TTS, enforces a `350ms` post-TTS acoustic guard before opening
-///   the mic, and strips short tail-echo overlaps matching the last 8 characters of just-spoken TTS.
-/// - **Concurrent Speech (`speakWhileActing`)**: Allows narration while the gimbal moves or optics switch,
-///   draining automatically before microphone capture starts.
-/// - **Blind Rear Hands-Free Control**: Registers `MPRemoteCommandCenter` play/pause hook (AirPods stem
-///   squeeze / wired mic button) while the studio session is active and cleans up on deactivation.
+/// - Streams Bailian `qwen3-tts-flash` SSE 24kHz PCM via `StreamingPCMPlayer` (with `AVSpeechSynthesizer` fallback).
+/// - Enforces loudspeaker output (unless Bluetooth/wired earbuds are routed), respects `.publicSpace` courtesy,
+///   pauses `StreamingPCMPlayer` before `SpeechCommandRecognizer` opens the mic, and filters post-TTS tail echo.
 @MainActor
 public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
-    public enum VoiceState: Equatable, Sendable {
-        case idle
-        case speaking
-        case listening
-    }
+    public enum VoiceState: Equatable, Sendable { case idle, speaking, listening }
 
     // MARK: - Published State
 
     @Published public private(set) var state: VoiceState = .idle
     @Published public private(set) var isStudioSessionActive: Bool = false
-    /// Text currently being spoken (drives far-field studio subtitles).
     @Published public private(set) var currentUtterance: String?
-    /// Live partial transcript while listening.
     @Published public private(set) var liveTranscript: String = ""
 
     public let speechRecognizer: SpeechCommandRecognizer
-
-    /// Controls loudspeaker output in private rooms vs silent subtitles (or earbuds-only) in public spaces.
     public var environmentPolicy: EnvironmentPolicy = .privateStudio
-
-    /// Fired when the user squeezes AirPods / presses remote play-pause during Blind Rear sessions.
     public var onRemoteTogglePause: (() -> Void)?
-
-    /// Confident studio speaking rate (`AVSpeechUtteranceDefaultSpeechRate` is `0.5`).
     public var speechRate: Float = 0.52
     public var pitchMultiplier: Float = 1.0
 
     // MARK: - Private
 
     private static let postTTSAcousticGuardNs: UInt64 = 350_000_000
-    private static let shortComfortCues: [String] = [
-        "咔嚓，先放松，我看一眼…",
-        "抓到了！先别走，我看看成片…",
-        "拍好了，我瞄一眼效果…"
-    ]
+    private static let shortComfortCues: [String] = ["咔嚓，我看一眼…", "抓到了，我看一眼…"]
 
     private let synthesizer = AVSpeechSynthesizer()
+    private let cloudTTSClient = QwenTTSClient()
+    private let pcmPlayer = StreamingPCMPlayer()
+    private var cloudTTSConfig: QwenRealtimeConfiguration?
+    private var cloudTTSAPIKey: String?
+    private var activeCloudTTSTask: Task<CloudTTSSpeakResult, Never>?
     private var speakContinuation: CheckedContinuation<Bool, Never>?
     private var activeUtteranceID: ObjectIdentifier?
     private var speakTimeoutTask: Task<Void, Never>?
@@ -77,6 +58,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     private var remoteCommandTargets: [Any] = []
     #endif
 
+    private enum CloudTTSSpeakResult { case completed, interrupted, failed(Error) }
+
     // MARK: - Init
 
     public init(speechRecognizer: SpeechCommandRecognizer) {
@@ -87,6 +70,19 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         synthesizer.usesApplicationAudioSession = true
         #endif
         registerLifecycleObservers()
+    }
+
+    /// Configures Bailian `qwen3-tts-flash` SSE natural human voice playback.
+    /// Passing `nil` or an empty API key cleanly disables cloud TTS and uses Apple `AVSpeechSynthesizer`.
+    public func configureCloudTTS(configuration: QwenRealtimeConfiguration?, apiKey: String?) {
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let configuration = configuration, !trimmedKey.isEmpty, configuration.isConfigured {
+            cloudTTSConfig = configuration
+            cloudTTSAPIKey = trimmedKey
+        } else {
+            cloudTTSConfig = nil
+            cloudTTSAPIKey = nil
+        }
     }
 
     deinit {
@@ -111,7 +107,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             try session.setCategory(
                 .playAndRecord,
                 mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+                options: [.defaultToSpeaker, .allowBluetooth]
             )
             try session.setActive(true)
             enforceSpeakerRouteIfNoHeadset()
@@ -123,12 +119,14 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         needsSessionReactivation = false
         speechRecognizer.isStudioAudioSessionManaged = true
         FuguangSoundEngine.shared.setSuppressedForSpeech(true)
+        pcmPlayer.syncOutputVolumeForCurrentRoute()
         registerRemotePauseCommand()
     }
 
     /// Stops speech/listening, removes AirPods remote handlers, deactivates audio session, and restores micro-sounds.
     public func deactivateStudioAudioSession() {
         interrupt()
+        pcmPlayer.stop()
         unregisterRemotePauseCommand()
         speechRecognizer.isStudioAudioSessionManaged = false
         #if os(iOS)
@@ -174,14 +172,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     private func isPersonalHeadsetRouted() -> Bool {
         #if os(iOS)
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        return outputs.contains { output in
-            switch output.portType {
-            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .usbAudio:
-                return true
-            default:
-                return false
-            }
+        return AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .usbAudio].contains($0.portType)
         }
         #else
         return false
@@ -190,10 +182,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     private func enforceSpeakerRouteIfNoHeadset() {
         #if os(iOS)
-        guard !isPersonalHeadsetRouted() else { return }
-        do {
-            try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-        } catch {
+        let session = AVAudioSession.sharedInstance()
+        guard !isPersonalHeadsetRouted(),
+              !session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) else { return }
+        do { try session.overrideOutputAudioPort(.speaker) } catch {
             FuguangLog.warning("Speaker output route override failed", error: error, category: .voice)
         }
         #endif
@@ -215,16 +207,17 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     private func performSpeak(_ trimmed: String) async -> Bool {
-        // Zero echo-loop: microphone must be OFF before TTS begins.
-        if speechRecognizer.isListening {
-            speechRecognizer.cancelListening()
-        }
-        finishActiveSpeech(completed: false)
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
-
+        // Advance generation first so any cancelled prior `backgroundSpeakTask` / `activeCloudTTSTask`
+        // can NEVER flush this new utterance's PCM audio or clobber `.speaking` (`P0-ARCH-1`).
+        interruptGeneration &+= 1
         let generation = interruptGeneration
+
+        if speechRecognizer.isListening { speechRecognizer.cancelListening() }
+        activeCloudTTSTask?.cancel()
+        activeCloudTTSTask = nil
+        pcmPlayer.flush()
+        finishActiveSpeech(completed: false)
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
 
         // Public-space silent fallback when no earbuds are connected: display subtitle cleanly without blaring.
         guard shouldEmitSpokenAudio else {
@@ -232,13 +225,45 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             currentUtterance = trimmed
             let readingPauseSeconds = min(max(Double(trimmed.count) * 0.05, 0.55), 1.8)
             try? await Task.sleep(nanoseconds: UInt64(readingPauseSeconds * 1_000_000_000))
-            if state == .speaking { state = .idle }
-            if currentUtterance == trimmed { currentUtterance = nil }
+            if generation == interruptGeneration {
+                if state == .speaking { state = .idle }
+                if currentUtterance == trimmed { currentUtterance = nil }
+            }
             return generation == interruptGeneration && !Task.isCancelled
         }
 
         ensureStudioSessionReady()
         lastSpokenText = trimmed
+        state = .speaking
+        currentUtterance = trimmed
+
+        // V6.0 Route-A: stream natural human voice via Bailian `qwen3-tts-flash` SSE -> `StreamingPCMPlayer`.
+        if let config = cloudTTSConfig, let apiKey = cloudTTSAPIKey, !apiKey.isEmpty {
+            let cloudResult = await speakWithCloudTTS(trimmed, configuration: config, apiKey: apiKey, generation: generation)
+            switch cloudResult {
+            case .completed:
+                if generation == interruptGeneration {
+                    if state == .speaking { state = .idle }
+                    if currentUtterance == trimmed { currentUtterance = nil }
+                }
+                return true
+            case .interrupted:
+                if generation == interruptGeneration {
+                    if state == .speaking { state = .idle }
+                    if currentUtterance == trimmed { currentUtterance = nil }
+                }
+                return false
+            case .failed(let error):
+                FuguangLog.warning("QwenTTS failed; falling back to Apple AVSpeechSynthesizer", error: error, category: .voice)
+                guard generation == interruptGeneration, !Task.isCancelled, shouldEmitSpokenAudio else {
+                    if generation == interruptGeneration {
+                        if state == .speaking { state = .idle }
+                        if currentUtterance == trimmed { currentUtterance = nil }
+                    }
+                    return false
+                }
+            }
+        }
 
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = preferredVoice
@@ -250,9 +275,6 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
         let utteranceID = ObjectIdentifier(utterance)
         let safetyTimeout = max(4.0, Double(trimmed.count) * 0.34 + 3.0)
-
-        state = .speaking
-        currentUtterance = trimmed
 
         let completed: Bool = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
@@ -272,17 +294,88 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             }
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.interrupt()
+                guard let self = self, self.interruptGeneration == generation else { return }
+                self.interrupt()
             }
         }
 
-        if state == .speaking {
-            state = .idle
-        }
-        if currentUtterance == trimmed {
-            currentUtterance = nil
+        if generation == interruptGeneration {
+            if state == .speaking { state = .idle }
+            if currentUtterance == trimmed { currentUtterance = nil }
         }
         return completed && generation == interruptGeneration
+    }
+
+    private func speakWithCloudTTS(
+        _ text: String,
+        configuration: QwenRealtimeConfiguration,
+        apiKey: String,
+        generation: UInt64
+    ) async -> CloudTTSSpeakResult {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let stream = cloudTTSClient.streamSpeechPCM24k(text: text, configuration: configuration, apiKey: apiKey)
+
+        let task = Task<CloudTTSSpeakResult, Never> { @MainActor [weak self] in
+            guard let self = self else { return .interrupted }
+            do {
+                try self.pcmPlayer.prepareForStreaming()
+                var firstChunkMs: Int?
+                var totalBytes = 0
+
+                for try await chunk in stream {
+                    guard generation == self.interruptGeneration, !Task.isCancelled, self.shouldEmitSpokenAudio else {
+                        if generation == self.interruptGeneration { self.pcmPlayer.flush(); self.pcmPlayer.pauseEngine() }
+                        return .interrupted
+                    }
+                    guard !chunk.isEmpty else { continue }
+                    if firstChunkMs == nil {
+                        firstChunkMs = max(1, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0).rounded()))
+                    }
+                    totalBytes += chunk.count
+                    self.pcmPlayer.enqueuePCM16_24kHz(chunk)
+                }
+
+                guard generation == self.interruptGeneration, !Task.isCancelled, self.shouldEmitSpokenAudio else {
+                    if generation == self.interruptGeneration { self.pcmPlayer.flush(); self.pcmPlayer.pauseEngine() }
+                    return .interrupted
+                }
+                guard totalBytes > 0 else {
+                    if generation == self.interruptGeneration { self.pcmPlayer.pauseEngine() }
+                    return .failed(QwenTTSError.emptyAudioResponse)
+                }
+
+                let drained = await self.pcmPlayer.awaitPlaybackDrained()
+                let totalMs = max(1, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0).rounded()))
+                if drained && generation == self.interruptGeneration {
+                    FuguangLog.info("QwenTTS played (\(text.count) chars, ttfb=\(firstChunkMs ?? totalMs)ms, total=\(totalMs)ms)", category: .voice)
+                    return .completed
+                }
+                return .interrupted
+            } catch QwenTTSError.cancelled {
+                if generation == self.interruptGeneration { self.pcmPlayer.flush(); self.pcmPlayer.pauseEngine() }
+                return .interrupted
+            } catch is CancellationError {
+                if generation == self.interruptGeneration { self.pcmPlayer.flush(); self.pcmPlayer.pauseEngine() }
+                return .interrupted
+            } catch {
+                if generation == self.interruptGeneration { self.pcmPlayer.flush(); self.pcmPlayer.pauseEngine() }
+                return (generation != self.interruptGeneration || Task.isCancelled) ? .interrupted : .failed(error)
+            }
+        }
+        activeCloudTTSTask = task
+
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+            Task { @MainActor [weak self] in
+                guard let self = self, self.interruptGeneration == generation else { return }
+                self.pcmPlayer.flush()
+                self.pcmPlayer.pauseEngine()
+            }
+        }
+        if interruptGeneration == generation { activeCloudTTSTask = nil }
+        return result
     }
 
     /// Starts non-blocking narration concurrent with physical hardware motion (gimbal sweep/pan or optics change).
@@ -336,6 +429,20 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     // MARK: - Listen (VAD + 350ms Guard + Tail-Echo Filter)
 
+    /// Drains any concurrent narration and pauses `StreamingPCMPlayer`'s `AVAudioEngine` before
+    /// `SpeechCommandRecognizer` starts its microphone `AVAudioEngine` (prevents dual-engine HFP conflicts).
+    public func prepareForMicrophoneCapture() async {
+        if backgroundSpeakTask != nil { await awaitOngoingSpeech() }
+        activeCloudTTSTask?.cancel()
+        activeCloudTTSTask = nil
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+            finishActiveSpeech(completed: false)
+        }
+        pcmPlayer.flush()
+        pcmPlayer.pauseEngine()
+    }
+
     /// Hands-free reply capture with silence-endpoint VAD, `350ms` post-TTS guard, and tail-echo filtering.
     public func listenForReply(
         maxSeconds: Double = 12.0,
@@ -344,16 +451,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     ) async -> (text: String?, timedOut: Bool, interrupted: Bool) {
         let generation = interruptGeneration
 
-        // Ensure concurrent speech finished or stopped cleanly before touching the microphone.
-        if backgroundSpeakTask != nil {
-            await awaitOngoingSpeech()
-        }
+        // Ensure concurrent speech finished and playback AVAudioEngine is paused before touching the mic.
+        await prepareForMicrophoneCapture()
         guard generation == interruptGeneration, !Task.isCancelled else {
             return (nil, false, true)
-        }
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-            finishActiveSpeech(completed: false)
         }
 
         // 350ms acoustic guard after TTS so reverberant loudspeaker tails never get transcribed.
@@ -468,13 +569,13 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         interruptGeneration &+= 1
         backgroundSpeakTask?.cancel()
         backgroundSpeakTask = nil
-        if synthesizer.isSpeaking || synthesizer.isPaused {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        activeCloudTTSTask?.cancel()
+        activeCloudTTSTask = nil
+        pcmPlayer.flush()
+        pcmPlayer.pauseEngine()
+        if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
         finishActiveSpeech(completed: false)
-        if speechRecognizer.isListening {
-            speechRecognizer.cancelListening()
-        }
+        if speechRecognizer.isListening { speechRecognizer.cancelListening() }
         currentUtterance = nil
         state = .idle
     }
@@ -487,16 +588,12 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         let center = MPRemoteCommandCenter.shared()
         center.togglePlayPauseCommand.isEnabled = true
         let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.onRemoteTogglePause?()
-            }
+            Task { @MainActor [weak self] in self?.onRemoteTogglePause?() }
             return .success
         }
         center.pauseCommand.isEnabled = true
         let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.onRemoteTogglePause?()
-            }
+            Task { @MainActor [weak self] in self?.onRemoteTogglePause?() }
             return .success
         }
         remoteCommandTargets = [toggleTarget, pauseTarget]
@@ -515,109 +612,68 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         #endif
     }
 
-    // MARK: - Voice & Text Normalization Helpers
-
     private static func bestChineseVoice() -> AVSpeechSynthesisVoice? {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
         func score(_ voice: AVSpeechSynthesisVoice) -> Int {
             let lang = voice.language.lowercased()
-            let langScore: Int
-            if lang == "zh-cn" || lang.hasPrefix("zh-hans") {
-                langScore = 100
-            } else if lang.hasPrefix("zh") {
-                langScore = 10
-            } else {
-                return -1
-            }
-            return langScore + voice.quality.rawValue
+            if lang == "zh-cn" || lang.hasPrefix("zh-hans") { return 100 + voice.quality.rawValue }
+            return lang.hasPrefix("zh") ? (10 + voice.quality.rawValue) : -1
         }
-        return voices
-            .map { ($0, score($0)) }
-            .filter { $0.1 >= 0 }
-            .max { $0.1 < $1.1 }?
-            .0 ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        return AVSpeechSynthesisVoice.speechVoices()
+            .map { ($0, score($0)) }.filter { $0.1 >= 0 }.max { $0.1 < $1.1 }?.0
+            ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
-
-    // MARK: - Lifecycle & Audio Route Observers
 
     private func registerLifecycleObservers() {
         let center = NotificationCenter.default
         var tokens: [NSObjectProtocol] = []
-
         #if canImport(UIKit)
         let willResignName = UIApplication.willResignActiveNotification
         #else
         let willResignName = Notification.Name("UIApplicationWillResignActiveNotification")
         #endif
-
-        tokens.append(
-            center.addObserver(forName: willResignName, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self = self else { return }
-                    self.interrupt()
-                    self.needsSessionReactivation = true
-                }
+        tokens.append(center.addObserver(forName: willResignName, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.interrupt()
+                self.needsSessionReactivation = true
             }
-        )
-
+        })
         #if os(iOS)
-        tokens.append(
-            center.addObserver(
-                forName: AVAudioSession.interruptionNotification,
-                object: AVAudioSession.sharedInstance(),
-                queue: .main
-            ) { [weak self] notification in
-                let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                let interruptionType = typeRaw.flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
-                Task { @MainActor [weak self] in
-                    guard let self = self else { return }
-                    if interruptionType == .began {
-                        self.interrupt()
-                    }
-                    self.needsSessionReactivation = true
-                }
+        tokens.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let type = typeRaw.flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if type == .began { self.interrupt() }
+                self.needsSessionReactivation = true
             }
-        )
-
-        tokens.append(
-            center.addObserver(
-                forName: AVAudioSession.routeChangeNotification,
-                object: AVAudioSession.sharedInstance(),
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self = self, self.isStudioSessionActive else { return }
+        })
+        tokens.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.isStudioSessionActive else { return }
+                if !self.shouldEmitSpokenAudio {
+                    self.activeCloudTTSTask?.cancel()
+                    self.activeCloudTTSTask = nil
+                    self.pcmPlayer.flush()
+                    self.pcmPlayer.pauseEngine()
+                } else {
                     self.enforceSpeakerRouteIfNoHeadset()
                 }
+                self.pcmPlayer.syncOutputVolumeForCurrentRoute()
             }
-        )
+        })
         #endif
-
         lifecycleObservers.withLock { $0 = tokens }
     }
 }
 
-// MARK: - AVSpeechSynthesizerDelegate
-
 extension FuguangVoiceDirector: AVSpeechSynthesizerDelegate {
-
-    public nonisolated func speechSynthesizer(
-        _ synthesizer: AVSpeechSynthesizer,
-        didFinish utterance: AVSpeechUtterance
-    ) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in
-            self?.handleUtteranceEnded(id: id, finished: true)
-        }
+        Task { @MainActor [weak self] in self?.handleUtteranceEnded(id: id, finished: true) }
     }
-
-    public nonisolated func speechSynthesizer(
-        _ synthesizer: AVSpeechSynthesizer,
-        didCancel utterance: AVSpeechUtterance
-    ) {
+    public nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in
-            self?.handleUtteranceEnded(id: id, finished: false)
-        }
+        Task { @MainActor [weak self] in self?.handleUtteranceEnded(id: id, finished: false) }
     }
 }

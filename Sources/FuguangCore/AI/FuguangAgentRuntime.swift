@@ -71,6 +71,7 @@ public actor FuguangAgentRuntime {
     internal var generationID: UInt64 = 0
     internal var isPaused: Bool = false
     internal var isCapturingShutter: Bool = false
+    internal var isHandlingInstantCapture: Bool = false
     internal var nextStepNeedsThinking: Bool = true
 
     internal var pendingBargeIns: [String] = []
@@ -98,27 +99,55 @@ public actor FuguangAgentRuntime {
 
     // MARK: - Session Lifecycle Controls
 
-    public func startSession(initialGoal: String? = nil) async {
+    public func startSession(initialGoal: String? = nil, preserveSessionState: Bool = false) async {
         await cancelActiveRun(interruptHardware: true)
 
+        let preservedShots = preserveSessionState ? snapshot.capturedShots : []
+        let preservedPlan = preserveSessionState ? snapshot.shootPlan : nil
+        let preservedTopIDs = preserveSessionState ? snapshot.topShotIDs : []
+        let preservedLookLabel = preserveSessionState ? snapshot.activeLookLabel : nil
+        let preservedLastShotID = preserveSessionState ? lastCapturedShotID : nil
+
         let ctx = await bridge.currentShootingContext()
-        let (telemetry, capabilities) = await bridge.currentTelemetryAndCapabilities()
+        let (fallbackTelemetry, capabilities) = await bridge.currentTelemetryAndCapabilities()
         let trimmedGoal = initialGoal?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Pre-seed Turn 1 with a compact 448px (~20–30KB) live frame so the Agent sees the real scene immediately.
+        let initialObs = try? await bridge.observeScene(highRes: false)
+        let telemetry = initialObs?.telemetry ?? fallbackTelemetry
+        let activeActuator = initialObs?.actuator ?? ctx.actuator
+        let initialJPEG = initialObs?.jpegData ?? Data()
+        let hasInitialFrame = !initialJPEG.isEmpty
+
+        let startText = AgentPromptBuilder.formatSessionStartMessage(
+            initialGoal: trimmedGoal,
+            actuator: activeActuator,
+            role: ctx.role,
+            policy: ctx.policy,
+            isRearCamera: ctx.isRearCamera,
+            telemetry: telemetry,
+            capabilities: capabilities,
+            hasInitialFrame: hasInitialFrame,
+            preservedPlan: preservedPlan,
+            preservedShots: preservedShots
+        )
+
+        liveVisuals = []
+        visualSeq = 0
+        let openingUserMessage: AgentWireMessage
+        if hasInitialFrame {
+            let (part, kb) = makeAgentFastImagePart(initialJPEG)
+            visualSeq = 1
+            openingUserMessage = .user(parts: [.text(startText), part])
+            liveVisuals.append(VisualRecord(messageIndex: 1, sequence: 1, summary: "首帧实时画面（\(kb)KB）"))
+        } else {
+            openingUserMessage = .user(startText)
+        }
 
         messages = [
             .system(AgentPromptBuilder.systemPrompt),
-            .user(AgentPromptBuilder.formatSessionStartMessage(
-                initialGoal: trimmedGoal,
-                actuator: ctx.actuator,
-                role: ctx.role,
-                policy: ctx.policy,
-                isRearCamera: ctx.isRearCamera,
-                telemetry: telemetry,
-                capabilities: capabilities
-            ))
+            openingUserMessage
         ]
-        liveVisuals = []
-        visualSeq = 0
         pendingBargeIns = []
         isPaused = false
         nextStepNeedsThinking = true
@@ -126,26 +155,30 @@ public actor FuguangAgentRuntime {
         consecutiveErrors = 0
         consecutiveTextTurns = 0
         recentSignatures = []
-        lastCapturedShotID = nil
+        lastCapturedShotID = preservedLastShotID
 
         snapshot = AgentSessionSnapshot(
             phase: .thinking,
-            actuatorMode: ctx.actuator,
+            actuatorMode: activeActuator,
             shootingRole: ctx.role,
             environmentPolicy: ctx.policy,
             isRearCameraBlindMode: ctx.isRearCamera && ctx.role != .handheldPhotographer,
-            latestHeardText: (trimmedGoal?.isEmpty == false) ? trimmedGoal : nil
+            shootPlan: preservedPlan,
+            latestHeardText: (trimmedGoal?.isEmpty == false) ? trimmedGoal : nil,
+            capturedShots: preservedShots,
+            topShotIDs: preservedTopIDs,
+            activeLookLabel: preservedLookLabel
         )
         FuguangLog.info(
-            "Agent session started (role: \(ctx.role.rawValue), actuator: \(ctx.actuator), policy: \(ctx.policy.rawValue), rear: \(ctx.isRearCamera))",
+            "Agent session started (role: \(ctx.role.rawValue), actuator: \(activeActuator), policy: \(ctx.policy.rawValue), rear: \(ctx.isRearCamera), preSeededFrame: \(hasInitialFrame), preservedShots: \(preservedShots.count))",
             category: .agent
         )
         await publishSnapshot()
         launchLoop()
     }
 
-    public func startSessionAndWait(initialGoal: String? = nil) async {
-        await startSession(initialGoal: initialGoal)
+    public func startSessionAndWait(initialGoal: String? = nil, preserveSessionState: Bool = false) async {
+        await startSession(initialGoal: initialGoal, preserveSessionState: preserveSessionState)
         await waitUntilRunCompletes()
     }
 
@@ -274,7 +307,7 @@ public actor FuguangAgentRuntime {
     // MARK: - Core Swarm Loop
 
     @discardableResult
-    private func cancelActiveRun(interruptHardware: Bool) async -> UInt64 {
+    internal func cancelActiveRun(interruptHardware: Bool) async -> UInt64 {
         generationID &+= 1
         let gen = generationID
         let prior = activeTurnTask
@@ -287,7 +320,7 @@ public actor FuguangAgentRuntime {
         return gen
     }
 
-    private func launchLoop() {
+    internal func launchLoop() {
         generationID &+= 1
         let gen = generationID
         activeTurnTask = Task { [weak self] in
@@ -393,7 +426,7 @@ public actor FuguangAgentRuntime {
 
     // MARK: - Watermark Batch Visual Compaction & Hygiene
 
-    private func appendBatchedVisualObservation(parts: [DeepSeekContentPart], summaries: [String]) async {
+    internal func appendBatchedVisualObservation(parts: [DeepSeekContentPart], summaries: [String]) async {
         visualSeq += 1
         let header = await buildWorkingMemoryHeader()
         let summaryText = summaries.isEmpty ? "现场画面" : summaries.joined(separator: "；")
@@ -427,7 +460,7 @@ public actor FuguangAgentRuntime {
 
     private func handleTextOnlyTurn(_ rawText: String?, generation gen: UInt64) async -> Bool {
         consecutiveTextTurns += 1
-        let clean = AgentPromptBuilder.sanitizeSpokenCopy(rawText ?? "")
+        let clean = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty {
             snapshot.latestSubtitle = clean
             snapshot.phase = .speaking
@@ -441,13 +474,21 @@ public actor FuguangAgentRuntime {
             guard isActive(gen) else { return false }
             if let heard = res?.heardReply {
                 snapshot.latestHeardText = heard
+                FuguangLog.info("Agent heard(len=\(heard.count)): \"\(String(heard.prefix(24)))\"", category: .agent)
                 await appendContextUserTurn("[用户语音回复] \(heard)")
                 consecutiveTextTurns = 0
                 return true
             }
         }
         if consecutiveTextTurns >= 2 {
-            await wrapGracefully(summary: clean.isEmpty ? "先看看刚才的成片，想补拍随时喊我！" : clean)
+            if snapshot.capturedShots.isEmpty {
+                isPaused = true
+                snapshot.latestSubtitle = clean.isEmpty ? "准备好随时点继续，我立刻带你拍！" : clean
+                snapshot.phase = .paused
+                await publishSnapshot()
+            } else {
+                await wrapGracefully(summary: clean.isEmpty ? "先看看刚才的成片，想补拍随时喊我！" : clean)
+            }
             return false
         }
         await appendContextUserTurn("[系统提醒] 请通过工具调用（如 speak_and_direct / capture_shot / finish_shoot）继续推进，不要只发纯文字。")
@@ -458,7 +499,16 @@ public actor FuguangAgentRuntime {
         guard !pendingBargeIns.isEmpty else { return }
         let combined = pendingBargeIns.joined(separator: "；")
         pendingBargeIns.removeAll()
-        await appendContextUserTurn("[用户插话/指令] \(combined)\n请立刻接住用户的话，调整动作或计划！")
+        if let obs = try? await bridge.observeScene(highRes: false), !obs.jpegData.isEmpty {
+            let (part, kb) = makeAgentFastImagePart(obs.jpegData)
+            FuguangLog.info("Agent barge-in attached fresh \(kb)KB frame", category: .agent)
+            await appendBatchedVisualObservation(
+                parts: [.text("[用户插话/指令] \(combined)\n请立刻接住用户的话并结合最新画面行动！"), part],
+                summaries: ["用户指令最新画面（\(kb)KB）"]
+            )
+        } else {
+            await appendContextUserTurn("[用户插话/指令] \(combined)\n请立刻接住用户的话，调整动作或计划！")
+        }
     }
 
     private func appendContextUserTurn(_ body: String) async {
@@ -495,7 +545,7 @@ public actor FuguangAgentRuntime {
         snapshot.isRearCameraBlindMode = ctx.isRearCamera && ctx.role != .handheldPhotographer
     }
 
-    private func sealOrphanToolCalls(status: String) {
+    internal func sealOrphanToolCalls(status: String) {
         guard let assistantIdx = messages.lastIndex(where: { $0.role == .assistant && ($0.toolCalls?.isEmpty == false) }),
               let calls = messages[assistantIdx].toolCalls else { return }
         var answered = Set<String>()

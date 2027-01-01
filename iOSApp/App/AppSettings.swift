@@ -121,12 +121,16 @@ public final class AppSettings: ObservableObject {
         }
     }
 
-    /// Qwen-Omni Realtime speaker voice ID (defaults to `Tina`).
+    /// Bailian `qwen3-tts-flash` speaker voice ID (defaults to `Cherry`; legacy IDs auto-migrate cleanly).
     @Published public var qwenVoice: String {
         didSet {
             guard !isBootstrapping else { return }
-            let trimmed = qwenVoice.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaults.set(trimmed.isEmpty ? QwenRealtimeConfiguration.defaultVoice : trimmed, forKey: DefaultsKey.qwenVoice)
+            let normalized = QwenRealtimeConfiguration.normalizedTTSVoice(qwenVoice)
+            if normalized != qwenVoice {
+                qwenVoice = normalized
+                return
+            }
+            defaults.set(normalized, forKey: DefaultsKey.qwenVoice)
         }
     }
 
@@ -270,8 +274,8 @@ public final class AppSettings: ObservableObject {
         }
 
         self.qwenCustomWSSURL = defaults.string(forKey: DefaultsKey.qwenCustomWSSURL) ?? ""
-        let storedVoice = defaults.string(forKey: DefaultsKey.qwenVoice)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.qwenVoice = storedVoice.isEmpty ? QwenRealtimeConfiguration.defaultVoice : storedVoice
+        let storedVoice = defaults.string(forKey: DefaultsKey.qwenVoice) ?? ""
+        self.qwenVoice = QwenRealtimeConfiguration.normalizedTTSVoice(storedVoice)
 
         if let rawMode = defaults.string(forKey: DefaultsKey.directorMode),
            let parsedMode = DirectorOperatingMode(rawValue: rawMode) {
@@ -427,10 +431,14 @@ public final class AppSettings: ObservableObject {
         hasAPIKey || hasQwenRealtimeCredentials
     }
 
-    /// Routes Darkroom / Contact Sheet / Film DNA / Free-Shoot Director through Bailian's OpenAI-compatible
-    /// endpoint (`qwen3.8-max`, `omitThinkingPayload = true`) whenever no separate DeepSeek key is configured.
+    /// Routes the unified multimodal client (`FuguangAgentRuntime`, Darkroom `一拍三境`, Film DNA,
+    /// Burst Picker, Director) through Bailian `qwen3-vl-plus` (`/compatible-mode/v1/chat/completions`,
+    /// `enable_thinking: false`) whenever Bailian is selected OR no separate DeepSeek key exists.
     public var usesBailianForDarkroom: Bool {
-        !hasAPIKey && hasQwenRealtimeCredentials
+        if agentBrainProvider == .qwenOmniRealtime && hasQwenRealtimeCredentials {
+            return true
+        }
+        return !hasAPIKey && hasQwenRealtimeCredentials
     }
 
     public func makeQwenRealtimeConfiguration() -> QwenRealtimeConfiguration {
@@ -438,8 +446,9 @@ public final class AppSettings: ObservableObject {
             workspaceID: qwenWorkspaceID,
             region: qwenRegion,
             customWebSocketURLString: qwenCustomWSSURL,
-            model: QwenRealtimeConfiguration.defaultModel,
-            voice: qwenVoice
+            model: QwenRealtimeConfiguration.defaultVisionCriticModel,
+            voice: QwenRealtimeConfiguration.normalizedTTSVoice(qwenVoice),
+            visionCriticModel: QwenRealtimeConfiguration.defaultVisionCriticModel
         )
     }
 
@@ -459,21 +468,30 @@ public final class AppSettings: ObservableObject {
         return trimmed.isEmpty ? DeepSeekConfiguration.defaultModel : trimmed
     }
 
-    public var deepSeekConfiguration: DeepSeekConfiguration {
-        if usesBailianForDarkroom,
-           let bailianURL = try? makeQwenRealtimeConfiguration().resolveCompatibleChatCompletionsURL() {
-            return DeepSeekConfiguration(
-                baseURL: bailianURL,
-                model: QwenRealtimeConfiguration.defaultVisionCriticModel,
-                directorTimeout: 8.5,
-                darkroomTimeout: 30.0,
-                burstTimeout: 30.0,
-                connectionTestTimeout: 10.0,
-                darkroomReasoningEffort: darkroomReasoningEffort,
-                omitThinkingPayload: true
-            )
+    /// Explicit Bailian compatible-mode configuration (`qwen3-vl-plus` -> `qwen-vl-max` -> `qwen3.8-max`,
+    /// `enable_thinking: false`, `omitThinkingPayload: true`).
+    public func makeBailianMultimodalConfiguration() -> DeepSeekConfiguration? {
+        guard let bailianURL = try? makeQwenRealtimeConfiguration().resolveCompatibleChatCompletionsURL() else {
+            return nil
         }
         return DeepSeekConfiguration(
+            baseURL: bailianURL,
+            model: QwenRealtimeConfiguration.defaultVisionCriticModel,
+            directorTimeout: 8.5,
+            darkroomTimeout: 30.0,
+            burstTimeout: 30.0,
+            connectionTestTimeout: 10.0,
+            darkroomReasoningEffort: darkroomReasoningEffort,
+            agentTimeout: 15.0,
+            omitThinkingPayload: true,
+            enableThinkingOverride: false,
+            fallbackModels: QwenRealtimeConfiguration.visionCriticFallbackModels
+        )
+    }
+
+    /// Explicit DeepSeek V4.1 Flash fallback configuration.
+    public var deepSeekFallbackConfiguration: DeepSeekConfiguration {
+        DeepSeekConfiguration(
             baseURL: resolvedBaseURL,
             model: resolvedModelName,
             directorTimeout: DeepSeekConfiguration().directorTimeout,
@@ -481,8 +499,18 @@ public final class AppSettings: ObservableObject {
             burstTimeout: 25.0,
             connectionTestTimeout: 10.0,
             darkroomReasoningEffort: darkroomReasoningEffort,
-            omitThinkingPayload: false
+            agentTimeout: 15.0,
+            omitThinkingPayload: false,
+            enableThinkingOverride: nil,
+            fallbackModels: []
         )
+    }
+
+    public var deepSeekConfiguration: DeepSeekConfiguration {
+        if usesBailianForDarkroom, let bailianConfig = makeBailianMultimodalConfiguration() {
+            return bailianConfig
+        }
+        return deepSeekFallbackConfiguration
     }
 
     /// Builds a `DeepSeekClient` wired to this settings store's Keychain and current configuration.
@@ -493,11 +521,21 @@ public final class AppSettings: ObservableObject {
         )
     }
 
-    /// Synchronizes an existing shared `DeepSeekClient` with the latest URL/model/effort preferences,
-    /// seamlessly using Bailian `qwen3.8-max` (`/compatible-mode/v1`) when no separate DeepSeek key is set.
+    /// Builds an isolated `DeepSeekClient` targeting the DeepSeek fallback endpoint (for Advanced connection test).
+    public func makeDeepSeekFallbackClient() -> DeepSeekClient {
+        DeepSeekClient(
+            secretStore: secretStore,
+            configuration: deepSeekFallbackConfiguration
+        )
+    }
+
+    /// Synchronizes an existing shared `DeepSeekClient` with the active Bailian Route-A (`qwen3-vl-plus`)
+    /// or DeepSeek V4.1 Flash configuration and corresponding Keychain credential.
     public func syncClient(_ client: DeepSeekClient) async {
         await client.updateConfiguration(deepSeekConfiguration)
-        if hasAPIKey {
+        if usesBailianForDarkroom {
+            await client.updateAPIKey(qwenAPIKey)
+        } else if hasAPIKey {
             await client.updateAPIKey(apiKey)
         } else if hasQwenRealtimeCredentials {
             await client.updateAPIKey(qwenAPIKey)

@@ -182,6 +182,7 @@ public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
     public let model: String
     public let messages: [DeepSeekChatMessage]
     public let thinking: DeepSeekThinkingConfig?
+    public let enableThinking: Bool?
     public let temperature: Double?
     public let maxTokens: Int
     public let responseFormat: DeepSeekResponseFormat
@@ -194,11 +195,13 @@ public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
         temperature: Double? = nil,
         maxTokens: Int,
         responseFormat: DeepSeekResponseFormat = .jsonObject,
-        stream: Bool? = nil
+        stream: Bool? = nil,
+        enableThinking: Bool? = nil
     ) {
         self.model = model
         self.messages = messages
         self.thinking = thinking
+        self.enableThinking = enableThinking
         // Per DeepSeek V4.1 Flash spec, omit temperature when thinking is enabled.
         self.temperature = thinking?.type == .enabled ? nil : temperature
         self.maxTokens = maxTokens
@@ -210,6 +213,7 @@ public struct DeepSeekChatRequest: Codable, Sendable, Equatable {
         case model
         case messages
         case thinking
+        case enableThinking = "enable_thinking"
         case temperature
         case maxTokens = "max_tokens"
         case responseFormat = "response_format"
@@ -386,6 +390,10 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
     /// When `true`, omits the DeepSeek-specific `thinking` field from chat completion payloads so
     /// OpenAI-compatible endpoints (e.g. Alibaba Cloud Bailian `compatible-mode`) accept requests cleanly.
     public var omitThinkingPayload: Bool
+    /// Optional top-level `"enable_thinking"` boolean sent on Bailian compatible-mode requests (`false` disables CoT latency).
+    public var enableThinkingOverride: Bool?
+    /// Ordered model fallback list (e.g. `["qwen3-vl-plus", "qwen-vl-max", "qwen3.8-max"]`) tried when the primary model fails with 400/404.
+    public var fallbackModels: [String]
 
     public init(
         baseURL: URL = DeepSeekConfiguration.defaultBaseURL,
@@ -396,7 +404,9 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         connectionTestTimeout: TimeInterval = 10.0,
         darkroomReasoningEffort: DeepSeekThinkingConfig.ReasoningEffort = .low,
         agentTimeout: TimeInterval = 15.0,
-        omitThinkingPayload: Bool = false
+        omitThinkingPayload: Bool = false,
+        enableThinkingOverride: Bool? = nil,
+        fallbackModels: [String] = []
     ) {
         self.baseURL = baseURL
         self.model = model
@@ -407,6 +417,10 @@ public struct DeepSeekConfiguration: Sendable, Equatable {
         self.darkroomReasoningEffort = darkroomReasoningEffort
         self.agentTimeout = max(1.0, agentTimeout)
         self.omitThinkingPayload = omitThinkingPayload
+        self.enableThinkingOverride = enableThinkingOverride
+        self.fallbackModels = fallbackModels
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     /// Resolves the full `/chat/completions` endpoint URL while preserving any version prefix

@@ -59,6 +59,7 @@ public struct SettingsView: View {
                 SettingsQwenSection(
                     settings: settings,
                     qwenAPIKeyDraft: $qwenAPIKeyDraft,
+                    deepSeekClient: deepSeekClient,
                     onCredentialsSaved: {
                         syncActiveClientAsync()
                         onSettingsChanged?()
@@ -102,6 +103,9 @@ public struct SettingsView: View {
                 syncActiveClientAsync()
             }
             .onChange(of: settings.qwenCustomWSSURL) { _, _ in
+                syncActiveClientAsync()
+            }
+            .onChange(of: settings.agentBrainProvider) { _, _ in
                 syncActiveClientAsync()
             }
             .onDisappear {
@@ -261,10 +265,10 @@ public struct SettingsView: View {
     private var advancedAndDeveloperSection: some View {
         Section {
             DisclosureGroup(isExpanded: $showAdvancedDeveloperOptions) {
-                // 1. Brain Provider, Region & Custom WSS / Voice
+                // 1. Brain Provider, Region & Custom Endpoint
                 Picker("AI 摄影师引擎", selection: $settings.agentBrainProvider) {
-                    Text("通义实时引擎（默认）").tag(AgentBrainProvider.qwenOmniRealtime)
-                    Text("DeepSeek 备选大脑").tag(AgentBrainProvider.deepseekFlash)
+                    Text(AgentBrainProvider.qwenOmniRealtime.displayName).tag(AgentBrainProvider.qwenOmniRealtime)
+                    Text(AgentBrainProvider.deepseekFlash.displayName).tag(AgentBrainProvider.deepseekFlash)
                 }
 
                 Picker("服务地域", selection: $settings.qwenRegion) {
@@ -275,10 +279,10 @@ public struct SettingsView: View {
 
                 if settings.qwenRegion == .custom {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("自定义实时 WebSocket 地址")
+                        Text("自定义百炼兼容接口域名")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("wss://llm-xxxx.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime", text: $settings.qwenCustomWSSURL)
+                        TextField("https://llm-xxxx.cn-beijing.maas.aliyuncs.com", text: $settings.qwenCustomWSSURL)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -477,13 +481,8 @@ public struct SettingsView: View {
         deepSeekTestState = .idle
         defer { isTestingDeepSeek = false }
 
-        let client: DeepSeekClient
-        if let existing = deepSeekClient {
-            await settings.syncClient(existing)
-            client = existing
-        } else {
-            client = settings.makeDeepSeekClient()
-        }
+        let client = settings.makeDeepSeekFallbackClient()
+        await client.updateAPIKey(trimmed)
 
         let start = Date()
         do {

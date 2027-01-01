@@ -281,9 +281,10 @@ public enum AgentRuntimeTestSuite {
             await runtime.startSessionAndWait(initialGoal: "水位压缩")
 
             let snaps = await client.snapshots
-            try assertEqual(snaps[7].filter { $0.imagePartCount > 0 }.count, 7)
-            try assertEqual(snaps[8].filter { $0.imagePartCount > 0 }.count, 3)
-            try assertEqual(snaps[8].filter { $0.textContent.contains("[历史视觉帧 #") }.count, 5)
+            // Pre-seeded Turn-1 frame counts as visual #1 -> 7 live visuals before step 6, folds oldest 5 at step 7 -> 3 remaining!
+            try assertEqual(snaps[6].filter { $0.imagePartCount > 0 }.count, 7)
+            try assertEqual(snaps[7].filter { $0.imagePartCount > 0 }.count, 3)
+            try assertEqual(snaps[7].filter { $0.textContent.contains("[历史视觉帧 #") }.count, 5)
         }
 
         await runner.runAsync("AgentRuntimeTests.midBatchBargeInSealsOrphanToolCallsAndDeliversUtterance") {
@@ -388,7 +389,9 @@ public enum AgentRuntimeTestSuite {
             try assertTrue(clampMsg.textContent.contains("\"applied_aspect_ratio\":null"))
             let torchMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "front_torch" }))
             try assertTrue(torchMsg.textContent.contains("\"mode\":\"screenRing\""))
-            try assertFalse(PromptBuilder.containsBannedJargon(finalSnap.wrapSummary ?? ""))
+            // V6.0: spoken/subtitle text matches model output 1:1 (no silent string mutation); `sanitizeSpokenCopy` stays available for plan fields.
+            try assertEqual(finalSnap.wrapSummary, "三分法构图曝光高光ISO色温收工！")
+            try assertFalse(PromptBuilder.containsBannedJargon(AgentPromptBuilder.sanitizeSpokenCopy("三分法构图曝光高光ISO色温收工！")))
             try assertEqual(AgentPromptBuilder.allToolDefinitions.map(\.name), AgentToolName.allCases.map(\.rawValue))
             try assertEqual(AgentPromptBuilder.allToolDefinitions.count, 10)
             let aspectEnum = AgentPromptBuilder.toolDefinition(for: .configureCamera).function.parameters["properties"]?["aspect_ratio"]?["enum"]?.arrayValue?.compactMap(\.stringValue)

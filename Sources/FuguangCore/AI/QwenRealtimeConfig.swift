@@ -11,14 +11,14 @@ public enum AgentBrainProvider: String, Codable, CaseIterable, Equatable, Hashab
 
     public var displayName: String {
         switch self {
-        case .qwenOmniRealtime: return "通义 Qwen-Omni 实时"
-        case .deepseekFlash: return "DeepSeek V4.1 Flash"
+        case .qwenOmniRealtime: return "通义视觉摄影师（推荐）"
+        case .deepseekFlash: return "DeepSeek V4.1 Flash（备选）"
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .qwenOmniRealtime: return "通义实时"
+        case .qwenOmniRealtime: return "通义视觉"
         case .deepseekFlash: return "DeepSeek"
         }
     }
@@ -49,7 +49,7 @@ public enum QwenRegion: String, Codable, CaseIterable, Equatable, Hashable, Send
         switch self {
         case .beijing: return "北京（中国大陆）"
         case .singapore: return "新加坡（国际）"
-        case .custom: return "自定义 WSS"
+        case .custom: return "自定义域名"
         }
     }
 
@@ -130,13 +130,34 @@ public enum QwenRealtimeError: Error, LocalizedError, Equatable, Sendable {
 /// API keys are NEVER stored in this struct or embedded in the WebSocket URL (sent exclusively via `Authorization: Bearer`).
 public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable {
     public static let defaultModel = "qwen3.8-omni-flash-realtime"
-    public static let defaultVisionCriticModel = "qwen3.8-max"
-    public static let visionCriticFallbackModels: [String] = ["qwen3.8-max", "qwen3-vl-plus", "qwen-vl-max"]
-    public static let defaultVoice = "Tina"
+    public static let defaultVisionCriticModel = "qwen3-vl-plus"
+    public static let visionCriticFallbackModels: [String] = ["qwen3-vl-plus", "qwen-vl-max", "qwen3.8-max"]
+    public static let defaultTTSModel = "qwen3-tts-flash"
+    public static let defaultTTSVoice = "Cherry"
+    public static let defaultVoice = defaultTTSVoice
+    public static let officialTTSVoices: [(id: String, displayName: String)] = [
+        ("Cherry", "芊悦 · 阳光自然"),
+        ("Serena", "苏瑶 · 温柔细腻"),
+        ("Ethan", "晨煦 · 暖男摄影师"),
+        ("Chelsie", "千雪 · 灵动俏皮")
+    ]
     public static let defaultVideoFrameIntervalSeconds: Double = 1.0
     public static let maxImageBase64Bytes = 256_000
     public static let realtimePath = "/api-ws/v1/realtime"
     public static let compatibleChatCompletionsPath = "/compatible-mode/v1/chat/completions"
+    public static let ttsGenerationPath = "/api/v1/services/aigc/multimodal-generation/generation"
+
+    /// Normalizes a raw/legacy voice ID (e.g., `"Tina"`, `"longanlingxin"`, empty) into a valid
+    /// `qwen3-tts-flash` official voice ID, defaulting safely to `"Cherry"`.
+    public static func normalizedTTSVoice(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return defaultTTSVoice }
+        let lowered = trimmed.lowercased()
+        if let matched = officialTTSVoices.first(where: { $0.id.lowercased() == lowered }) {
+            return matched.id
+        }
+        return defaultTTSVoice
+    }
 
     public var workspaceID: String
     public var region: QwenRegion
@@ -190,7 +211,7 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
     }
 
     public var isConfigured: Bool {
-        (try? resolveWebSocketURL()) != nil
+        (try? resolveCompatibleChatCompletionsURL()) != nil
     }
 
     /// Resolves and strictly validates the encrypted `wss://` WebSocket endpoint (never embedding any API key).
@@ -249,8 +270,19 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
 
     /// Resolves the Bailian OpenAI-compatible HTTPS chat completions endpoint
     /// (`https://{workspaceID}.{regionHost}/compatible-mode/v1/chat/completions`),
-    /// powering both `QwenVisionCriticClient` and single-key AI Darkroom without exposing credentials in the URL.
+    /// powering Route-A multimodal agent tool-calling and single-key AI Darkroom without exposing credentials in the URL.
     public func resolveCompatibleChatCompletionsURL() throws -> URL {
+        try resolveBailianHTTPSURL(path: Self.compatibleChatCompletionsPath)
+    }
+
+    /// Resolves the Bailian `qwen3-tts-flash` SSE multimodal speech generation endpoint
+    /// (`https://{workspaceID}.{regionHost}/api/v1/services/aigc/multimodal-generation/generation`),
+    /// never embedding any API key in the URL.
+    public func resolveTTSGenerationURL() throws -> URL {
+        try resolveBailianHTTPSURL(path: Self.ttsGenerationPath)
+    }
+
+    private func resolveBailianHTTPSURL(path: String) throws -> URL {
         if region == .custom {
             let trimmed = customWebSocketURLString.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, let parsed = URLComponents(string: trimmed) else {
@@ -267,7 +299,7 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
             components.scheme = "https"
             components.host = host
             components.port = parsed.port
-            components.path = Self.compatibleChatCompletionsPath
+            components.path = path
             guard let url = components.url else {
                 throw QwenRealtimeError.invalidWebSocketURL(trimmed)
             }
@@ -288,7 +320,7 @@ public struct QwenRealtimeConfiguration: Codable, Equatable, Hashable, Sendable 
         var components = URLComponents()
         components.scheme = "https"
         components.host = "\(trimmedWorkspace).\(hostSuffix)"
-        components.path = Self.compatibleChatCompletionsPath
+        components.path = path
 
         guard let url = components.url else {
             throw QwenRealtimeError.invalidWebSocketURL("\(trimmedWorkspace).\(hostSuffix)")

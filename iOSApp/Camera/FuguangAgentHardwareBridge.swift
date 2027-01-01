@@ -49,10 +49,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     /// Optional callback invoked after each captured shot is persisted to Photos.
     public var onPhotoPersisted: (@MainActor @Sendable (CapturedAgentShot) -> Void)?
 
-    /// Optional callback toggled `true` around physical shutter capture (+ 250ms tail) so
-    /// `RealtimeAudioEngine` can gate uplink audio and prevent shutter clicks from triggering VAD.
-    public var onCaptureShutterGateChanged: (@MainActor @Sendable (Bool) -> Void)?
-
     // MARK: - Private State
 
     internal var latestSnapshot: AgentSessionSnapshot = .idle()
@@ -61,14 +57,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     internal var activeStudioLightWarmth: StudioLightWarmth = .warm
     internal var activeStudioLightIntensity: Double = 0.0
     internal var isStudioActive: Bool = false
-    /// True while V5.0 Qwen Realtime owns full-duplex `.voiceChat` audio (`RealtimeAudioEngine`)
-    /// so `FuguangVoiceDirector` TTS never stomps on the live voice session.
-    internal var isRealtimeAudioManagedExternally: Bool = false
     internal var cachedSessionShots: [String: CachedSessionShotEntry] = [:]
     internal var activeLookLabel: String?
-    internal var activeToolToast: String?
-    internal var activeToolToastTimestamp: TimeInterval = 0.0
-    private static let toolToastTTLSeconds: TimeInterval = 2.6
 
 
     // MARK: - Init
@@ -92,19 +82,15 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
     // MARK: - Studio Session Lifecycle Helpers (Called by AgentStudioViewModel / ViewfinderScreen)
 
-    /// Activates Studio thermal profile and ensures `MotionGuidanceTracker` is streaming.
-    /// Pass `useRealtimeAudio: true` in V5.0 Qwen-Omni Realtime mode so `RealtimeAudioEngine` retains
-    /// exclusive ownership of `AVAudioSession` instead of `FuguangVoiceDirector`.
+    /// Activates Studio audio & thermal profile and sweeps any orphan crash-leftover temp shots.
     public func enterStudioSession(useRealtimeAudio: Bool = false) {
+        _ = useRealtimeAudio
         isStudioActive = true
-        isRealtimeAudioManagedExternally = useRealtimeAudio
         if cachedSessionShots.isEmpty {
             clearSessionShotCache()
         }
         voiceDirector.environmentPolicy = environmentPolicy
-        if !useRealtimeAudio {
-            voiceDirector.activateStudioAudioSession()
-        }
+        voiceDirector.activateStudioAudioSession()
         motionTracker.setAutoSteadyPaused(true)
         refreshThermalProfileForCurrentLens()
     }
@@ -114,16 +100,11 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     public func exitStudioSession() async {
         isStudioActive = false
         interruptGeneration &+= 1
-        if !isRealtimeAudioManagedExternally {
-            voiceDirector.deactivateStudioAudioSession()
-        }
-        isRealtimeAudioManagedExternally = false
+        voiceDirector.deactivateStudioAudioSession()
         _ = await cameraEngine.setRearTorchLevel(0.0)
         activeStudioLightMode = .off
         activeStudioLightIntensity = 0.0
         activeLookLabel = nil
-        activeToolToast = nil
-        activeToolToastTimestamp = 0.0
         clearSessionShotCache()
         cameraEngine.setStudioPowerProfile(fps: 60)
         motionTracker.setAutoSteadyPaused(false)
@@ -175,8 +156,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         telemetry: CameraTelemetry,
         actuator: ActuatorMode
     ) {
-        let preset: ImageEncodingPreset = highRes ? .darkroom : .viewfinder
-        let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: preset)
+        _ = highRes
+        let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
         let actuator = currentActuatorSnapshot()
         return (encoded.jpegData, cameraEngine.telemetry, actuator)
     }
@@ -189,7 +170,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
         // Public spaces: strictly forbid 360° scanning strangers — return current frame cleanly.
         if environmentPolicy == .publicSpace {
-            let current = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let current = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             return [AgentScanKeyframe(yawDegrees: 0.0, jpegData: current.jpegData, note: "公共场合未大范围扫视，仅返回当前视角")]
         }
 
@@ -200,23 +181,19 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 snapshot.phase = .scanning
                 snapshot.latestSubtitle = announcement
             }
-            if !isRealtimeAudioManagedExternally {
-                voiceDirector.speakWhileActing(announcement)
-            }
+            voiceDirector.speakWhileActing(announcement)
             let cameraPos = cameraEngine.cameraPosition
             let frames = try await dockKit.sweepScan(cameraPosition: cameraPos) { [cameraEngine] in
-                let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+                let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
                 return encoded.jpegData
             }
-            if !isRealtimeAudioManagedExternally {
-                await voiceDirector.awaitOngoingSpeech()
-            }
+            await voiceDirector.awaitOngoingSpeech()
             return frames
         }
 
         // 2. Stationary propped phone: NEVER ask user to pick up and wave a propped phone!
         if role == .soloPropped {
-            let current = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let current = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             return [AgentScanKeyframe(yawDegrees: 0.0, jpegData: current.jpegData, note: "固定自拍模式手机不可挥动，仅返回当前视角")]
         }
 
@@ -236,11 +213,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
-        if !isRealtimeAudioManagedExternally {
-            _ = await voiceDirector.speak(speech)
-        }
+        _ = await voiceDirector.speak(speech)
         guard generation == interruptGeneration, !Task.isCancelled else {
-            let fallback = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let fallback = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             return [AgentScanKeyframe(yawDegrees: 0.0, jpegData: fallback.jpegData, note: "扫视已打断")]
         }
 
@@ -250,7 +225,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         var lastCapturedYaw = startYaw
 
         do {
-            let first = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let first = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             keyframes.append(AgentScanKeyframe(yawDegrees: 0.0, jpegData: first.jpegData, note: "起始角度 0°"))
         } catch {
             FuguangLog.warning("Handheld scan initial keyframe capture failed", error: error, category: .camera)
@@ -267,7 +242,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             if deltaFromLast >= 28.0 {
                 let relativeYaw = MotionMath.shortestAngleDeltaDegrees(from: startYaw, to: currentAttitude.yawDegrees)
                 do {
-                    let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+                    let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
                     keyframes.append(
                         AgentScanKeyframe(
                             yawDegrees: relativeYaw,
@@ -284,7 +259,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         }
 
         if keyframes.isEmpty {
-            let fallback = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let fallback = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             keyframes.append(AgentScanKeyframe(yawDegrees: 0.0, jpegData: fallback.jpegData, note: "当前画面"))
         }
         return keyframes
@@ -309,7 +284,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 snapshot.phase = .movingCamera
                 if !speech.isEmpty { snapshot.latestSubtitle = speech }
             }
-            if !speech.isEmpty && !isRealtimeAudioManagedExternally {
+            if !speech.isEmpty {
                 voiceDirector.speakWhileActing(speech)
             }
             let settled = try await dockKit.moveRelative(
@@ -318,10 +293,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 cameraPosition: cameraEngine.cameraPosition,
                 durationSeconds: 0.7
             )
-            if !isRealtimeAudioManagedExternally {
-                await voiceDirector.awaitOngoingSpeech()
-            }
-            let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            await voiceDirector.awaitOngoingSpeech()
+            let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             return AgentMoveResult(
                 movedByGimbal: true,
                 actualYawDeg: settled.yawDeg,
@@ -335,11 +308,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         if role == .soloPropped {
             if let speech = whileActingSpeech?.trimmingCharacters(in: .whitespacesAndNewlines), !speech.isEmpty {
                 emitTransientSnapshot { snapshot in snapshot.latestSubtitle = speech }
-                if !isRealtimeAudioManagedExternally {
-                    _ = await voiceDirector.speak(speech)
-                }
+                _ = await voiceDirector.speak(speech)
             }
-            let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+            let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             return AgentMoveResult(
                 movedByGimbal: false,
                 actualYawDeg: 0.0,
@@ -368,9 +339,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
-        if !isRealtimeAudioManagedExternally {
-            _ = await voiceDirector.speak(spokenHint)
-        }
+        _ = await voiceDirector.speak(spokenHint)
 
         var reachedTarget = false
         if generation == interruptGeneration, !Task.isCancelled, direction != .holdStill, let start = startAttitude {
@@ -422,7 +391,7 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             actualPitch = 0.0
         }
 
-        let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+        let frame = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
         let note = reachedTarget
             ? "手持机位已稳住（Δyaw \(Int(actualYaw.rounded()))° / Δpitch \(Int(actualPitch.rounded()))°）"
             : "已采集最新手持视角（Δyaw \(Int(actualYaw.rounded()))° / Δpitch \(Int(actualPitch.rounded()))°）"
@@ -448,7 +417,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         framingMode: GimbalFramingMode?
     ) async throws -> String {
         var appliedNotes: [String] = []
-        var toastParts: [String] = []
         var updatedLookLabel: String?
 
         // 1. Live aspect ratio (`4:3`, `16:9`, `1:1`).
@@ -463,7 +431,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             if let ratio = parsedRatio {
                 cameraEngine.setCaptureAspectRatio(ratio)
                 appliedNotes.append("画幅 \(ratio.rawValue)")
-                toastParts.append(ratio.rawValue)
             }
         }
 
@@ -486,12 +453,9 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             )
             if let z = plan.zoomFactor {
                 appliedNotes.append(String(format: "变焦 %.1fx", z))
-                let zText = abs(z - z.rounded()) < 0.05 ? "\(Int(z.rounded()))×" : String(format: "%.1f×", z)
-                toastParts.append(z >= 1.8 ? "\(zText) 人像" : zText)
             }
             if let ev = plan.resolvedEVBias, abs(ev) > 0.01 {
                 appliedNotes.append(String(format: "曝光 %+.1fEV", ev))
-                toastParts.append(ev < 0 ? String(format: "柔压高光 %+.1fEV", ev) : String(format: "提亮 %+.1fEV", ev))
             }
             if let wb = plan.whiteBalance {
                 appliedNotes.append("色温 \(Int(wb.kelvin.rounded()))K")
@@ -505,7 +469,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         if let rawLUT = filmLUTID?.trimmingCharacters(in: .whitespacesAndNewlines) {
             if let lutResult = applyFilmLUT(idOrName: rawLUT) {
                 appliedNotes.append("胶片：\(lutResult.note)")
-                toastParts.append(lutResult.note)
                 updatedLookLabel = lutResult.lookLabel
             }
         }
@@ -525,10 +488,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             }
         }
 
-        if !toastParts.isEmpty && !isRealtimeAudioManagedExternally {
-            let summary = toastParts.prefix(3).joined(separator: " · ")
-            emitActionToast("✨ 已调好：\(summary)", lookLabel: updatedLookLabel)
-        } else if let updatedLookLabel = updatedLookLabel {
+        // Update activeLookLabel silently; `FuguangAgentRuntime+Tools` is the single canonical emitter of `activeToolToast`.
+        if let updatedLookLabel = updatedLookLabel {
             let cleanLook = updatedLookLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             activeLookLabel = cleanLook.isEmpty ? nil : cleanLook
         }
@@ -547,14 +508,10 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
 
         switch mode {
         case .off:
-            let wasOn = (activeStudioLightMode != .off)
             _ = await cameraEngine.setRearTorchLevel(0.0)
             activeStudioLightMode = .off
             activeStudioLightIntensity = 0.0
             syncStudioLightSnapshot()
-            if wasOn && !isRealtimeAudioManagedExternally {
-                emitActionToast("已关闭柔光补光")
-            }
             return "已关闭手机补光灯。"
 
         case .screenRing:
@@ -564,10 +521,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             activeStudioLightWarmth = warmth
             activeStudioLightIntensity = effective
             syncStudioLightSnapshot()
-            if !isRealtimeAudioManagedExternally {
-                let warmthLabel = warmth == .warm ? "柔和暖补光" : (warmth == .cool ? "清透冷补光" : "柔和自然光")
-                emitActionToast("💡 已开启\(warmthLabel)")
-            }
             return "已点亮屏幕柔光环（\(warmth.rawValue)，亮度 \(Int((effective * 100).rounded()))%）。"
 
         case .rearTorch:
@@ -578,10 +531,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
                 activeStudioLightWarmth = warmth
                 activeStudioLightIntensity = effective
                 syncStudioLightSnapshot()
-                if !isRealtimeAudioManagedExternally {
-                    let warmthLabel = warmth == .warm ? "柔和暖补光" : (warmth == .cool ? "清透冷补光" : "柔和自然光")
-                    emitActionToast("💡 已开启\(warmthLabel)")
-                }
                 return "当前为前置镜头，已改为点亮屏幕柔光环补光（亮度 \(Int((effective * 100).rounded()))%）。"
             }
             let torchLevel = Float(0.15 + (0.40 * clampedIntensity))
@@ -590,9 +539,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
             activeStudioLightWarmth = warmth
             activeStudioLightIntensity = ok ? clampedIntensity : 0.0
             syncStudioLightSnapshot()
-            if ok && !isRealtimeAudioManagedExternally {
-                emitActionToast("💡 已开启后置柔光补光")
-            }
             return ok
                 ? "已开启后置柔光补光灯（亮度 \(Int((clampedIntensity * 100).rounded()))%）。"
                 : "当前设备无法开启后置补光灯。"
@@ -602,15 +548,13 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     // MARK: - AgentHardwareBridge: Post-Shutter Comfort, Interrupt & Snapshot Forwarding
 
     public func playImmediatePostShutterComfort() async {
-        guard !isRealtimeAudioManagedExternally else { return }
-        voiceDirector.playShortComfortCue()
+        // V6.0 Route-A: black-curtain shutter blink + mechanical haptic + Polaroid pop-in card provide
+        // instant feedback while 25KB visual review arrives in ~1.2s — zero redundant TTS filler chatter.
     }
 
     public func interruptSpeechAndWait() async {
         interruptGeneration &+= 1
-        if !isRealtimeAudioManagedExternally {
-            voiceDirector.interrupt()
-        }
+        voiceDirector.interrupt()
     }
 
     public func onSnapshotUpdated(_ snapshot: AgentSessionSnapshot) async {
@@ -621,11 +565,6 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
         enriched.studioLightIntensity = activeStudioLightIntensity
         if enriched.activeLookLabel == nil {
             enriched.activeLookLabel = activeLookLabel
-        }
-        if enriched.activeToolToast == nil,
-           let toast = activeToolToast,
-           (ProcessInfo.processInfo.systemUptime - activeToolToastTimestamp) < Self.toolToastTTLSeconds {
-            enriched.activeToolToast = toast
         }
         latestSnapshot = enriched
         onSnapshot?(enriched)

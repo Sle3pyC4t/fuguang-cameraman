@@ -133,6 +133,12 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
     public private(set) var lastUsage: DeepSeekChatResponse.Usage?
     /// Optional reasoning chain returned by the model when `thinking` was enabled.
     public private(set) var lastReasoningContent: String?
+    /// Model name that succeeded on the most recent request (after any fallback resolution).
+    public private(set) var lastModelUsed: String?
+    /// End-to-end HTTP latency in milliseconds of the most recent completed request.
+    public private(set) var lastLatencyMs: Int = 0
+    /// Per-host winning fallback model cache (e.g., `qwen3-vl-plus` -> `qwen-vl-max`).
+    private var cachedWorkingModelByHost: [String: String] = [:]
 
     public init(
         apiKey: String?,
@@ -175,6 +181,7 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
 
     public func updateConfiguration(_ newConfiguration: DeepSeekConfiguration) {
         self.configuration = newConfiguration
+        self.cachedWorkingModelByHost.removeAll()
     }
 
     public func updateAPIKey(_ newAPIKey: String?) {
@@ -203,23 +210,28 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
             messages,
             stripAllReasoning: configuration.omitThinkingPayload || !enableThinking
         )
-        let requestPayload = AgentChatRequest(
-            model: configuration.model,
-            messages: wireMessages,
-            tools: tools,
-            thinking: thinking,
-            temperature: (thinking?.type == .enabled) ? nil : 0.3,
-            maxTokens: min(max(maxTokens, 64), 8192)
-        )
+        let clampedMaxTokens = min(max(maxTokens, 64), 8192)
+        let temperature: Double? = (thinking?.type == .enabled) ? nil : 0.3
 
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(requestPayload)
-        } catch {
-            throw DeepSeekError.invalidRequest("Failed to encode agent request: \(error.localizedDescription)")
+        let (responseData, modelUsed, latencyMs) = try await performChatRequestWithFallback(
+            primaryModel: configuration.model,
+            timeout: configuration.agentTimeout
+        ) { candidateModel, enableThinkingOverride in
+            let requestPayload = AgentChatRequest(
+                model: candidateModel,
+                messages: wireMessages,
+                tools: tools,
+                thinking: thinking,
+                temperature: temperature,
+                maxTokens: clampedMaxTokens,
+                enableThinking: enableThinkingOverride
+            )
+            do {
+                return try JSONEncoder().encode(requestPayload)
+            } catch {
+                throw DeepSeekError.invalidRequest("Failed to encode agent request: \(error.localizedDescription)")
+            }
         }
-
-        let responseData = try await performChatRequest(bodyData: bodyData, timeout: configuration.agentTimeout)
 
         let response: AgentChatResponse
         do {
@@ -233,6 +245,8 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         }
 
         self.lastUsage = response.usage
+        self.lastModelUsed = modelUsed
+        self.lastLatencyMs = latencyMs
         guard let choice = response.choices.first else {
             throw DeepSeekError.emptyResponse
         }
@@ -251,10 +265,63 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         guard turn.assistantText != nil || !turn.toolCalls.isEmpty else {
             throw DeepSeekError.emptyResponse
         }
+        let toolNames = validCalls.map(\.name).joined(separator: ",")
+        FuguangLog.info(
+            "AgentStep(\(modelUsed)) OK in \(latencyMs)ms (tools: [\(toolNames.isEmpty ? "none" : toolNames)], msgs: \(wireMessages.count))",
+            category: .network
+        )
         return turn
     }
 
-    // MARK: - Connectivity Check
+    // MARK: - Connectivity Checks
+
+    /// Probes real `/chat/completions` + `tools` Function-Calling acceptance with fallback resolution
+    /// (`qwen3-vl-plus` -> `qwen-vl-max` -> `qwen3.8-max`) and returns exact winning model + latency in ms (`V6.0`).
+    public func probeMultimodalAgentConnection(timeoutSeconds: Double = 8.0) async throws -> (model: String, latencyMs: Int) {
+        try checkCancellation()
+        let thinking: DeepSeekThinkingConfig? = configuration.omitThinkingPayload ? nil : .disabled
+        let probeTools = [AgentPromptBuilder.toolDefinition(for: .observeScene)]
+        let clampedTimeout = min(max(timeoutSeconds, 1.0), 30.0)
+
+        let (responseData, modelUsed, latencyMs) = try await performChatRequestWithFallback(
+            primaryModel: configuration.model,
+            timeout: clampedTimeout
+        ) { candidateModel, enableThinkingOverride in
+            let payload = AgentChatRequest(
+                model: candidateModel,
+                messages: [
+                    .system("Reply briefly with ok."),
+                    .user("ping")
+                ],
+                tools: probeTools,
+                thinking: thinking,
+                temperature: 0.0,
+                maxTokens: 32,
+                enableThinking: enableThinkingOverride
+            )
+            do {
+                return try JSONEncoder().encode(payload)
+            } catch {
+                throw DeepSeekError.invalidRequest("Failed to encode probe request: \(error.localizedDescription)")
+            }
+        }
+
+        let response: AgentChatResponse
+        do {
+            response = try JSONDecoder().decode(AgentChatResponse.self, from: responseData)
+        } catch {
+            let rawText = String(data: responseData, encoding: .utf8) ?? "<binary>"
+            throw DeepSeekError.decodingFailed(
+                rawContent: rawText,
+                reason: "Invalid agent probe envelope: \(error.localizedDescription)"
+            )
+        }
+        guard response.choices.first != nil else { throw DeepSeekError.emptyResponse }
+        self.lastModelUsed = modelUsed
+        self.lastLatencyMs = latencyMs
+        FuguangLog.info("Multimodal agent probe(\(modelUsed)) OK in \(latencyMs)ms", category: .network)
+        return (model: modelUsed, latencyMs: latencyMs)
+    }
 
     public func testConnection() async throws -> Bool {
         try checkCancellation()
@@ -317,26 +384,27 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         _ payload: DeepSeekChatRequest,
         timeout: TimeInterval
     ) async throws -> String {
-        let effectivePayload: DeepSeekChatRequest = configuration.omitThinkingPayload
-            ? DeepSeekChatRequest(
-                model: payload.model,
+        let effectiveThinking: DeepSeekThinkingConfig? = configuration.omitThinkingPayload ? nil : payload.thinking
+        let (data, modelUsed, latencyMs) = try await performChatRequestWithFallback(
+            primaryModel: payload.model,
+            timeout: timeout
+        ) { candidateModel, enableThinkingOverride in
+            let effectivePayload = DeepSeekChatRequest(
+                model: candidateModel,
                 messages: payload.messages,
-                thinking: nil,
+                thinking: effectiveThinking,
                 temperature: payload.temperature,
                 maxTokens: payload.maxTokens,
                 responseFormat: payload.responseFormat,
-                stream: payload.stream
+                stream: payload.stream,
+                enableThinking: enableThinkingOverride ?? payload.enableThinking
             )
-            : payload
-
-        let bodyData: Data
-        do {
-            bodyData = try JSONEncoder().encode(effectivePayload)
-        } catch {
-            throw DeepSeekError.invalidRequest("Failed to encode chat request: \(error.localizedDescription)")
+            do {
+                return try JSONEncoder().encode(effectivePayload)
+            } catch {
+                throw DeepSeekError.invalidRequest("Failed to encode chat request: \(error.localizedDescription)")
+            }
         }
-
-        let data = try await performChatRequest(bodyData: bodyData, timeout: timeout)
 
         let chatResponse: DeepSeekChatResponse
         do {
@@ -350,6 +418,8 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
         }
 
         self.lastUsage = chatResponse.usage
+        self.lastModelUsed = modelUsed
+        self.lastLatencyMs = latencyMs
         self.lastReasoningContent = chatResponse.choices.first?.message.reasoningContent
 
         guard let content = chatResponse.choices.first?.message.content,
@@ -357,6 +427,80 @@ public actor DeepSeekClient: DeepSeekClientProtocol {
             throw DeepSeekError.emptyResponse
         }
         return content
+    }
+
+    private func candidateModels(for hostKey: String, primary: String) -> [String] {
+        var ordered: [String] = []
+        let rawList: [String?] = [cachedWorkingModelByHost[hostKey], primary] + configuration.fallbackModels.map { Optional($0) }
+        for item in rawList {
+            guard let name = item?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty,
+                  !ordered.contains(name) else { continue }
+            ordered.append(name)
+        }
+        return ordered.isEmpty ? [primary] : ordered
+    }
+
+    /// Executes `/chat/completions` across configured fallback models under a shared wall-clock deadline,
+    /// retrying a model without `enable_thinking` on HTTP 400, falling back on HTTP 403/404, and caching the winner.
+    private func performChatRequestWithFallback(
+        primaryModel: String,
+        timeout: TimeInterval,
+        buildBody: (String, Bool?) throws -> Data
+    ) async throws -> (data: Data, modelUsed: String, latencyMs: Int) {
+        let endpointURL = try configuration.chatCompletionsURL()
+        let hostKey = endpointURL.host ?? "custom"
+        let models = candidateModels(for: hostKey, primary: primaryModel)
+        let thinkingAttempts: [Bool?] = configuration.enableThinkingOverride != nil
+            ? [configuration.enableThinkingOverride, nil]
+            : [nil]
+        let deadline = Date().addingTimeInterval(max(timeout, 1.0))
+
+        var lastError: Error?
+        for (modelIdx, candidateModel) in models.enumerated() {
+            for enableThinkingAttempt in thinkingAttempts {
+                try checkCancellation()
+                let remaining = deadline.timeIntervalSinceNow
+                guard remaining > 0.5 else {
+                    throw DeepSeekError.timeout
+                }
+                let bodyData = try buildBody(candidateModel, enableThinkingAttempt)
+                let attemptStart = Date()
+                do {
+                    let data = try await performChatRequest(bodyData: bodyData, timeout: max(1.0, remaining))
+                    let latencyMs = max(1, Int(Date().timeIntervalSince(attemptStart) * 1000.0))
+                    if !configuration.fallbackModels.isEmpty {
+                        cachedWorkingModelByHost[hostKey] = candidateModel
+                    }
+                    return (data, candidateModel, latencyMs)
+                } catch let err as DeepSeekError {
+                    lastError = err
+                    switch err {
+                    case .httpError(let statusCode, let message) where statusCode == 400 && enableThinkingAttempt != nil:
+                        let lower = (message ?? "").lowercased()
+                        if lower.contains("enable_thinking") || lower.contains("unknown") || lower.contains("invalid") {
+                            FuguangLog.warning("Model \(candidateModel) rejected enable_thinking (HTTP 400); retrying without it", category: .network)
+                            continue
+                        }
+                        if modelIdx + 1 < models.count {
+                            FuguangLog.warning("Model \(candidateModel) HTTP 400; trying fallback model", category: .network)
+                            break
+                        }
+                        throw err
+                    case .forbidden where modelIdx + 1 < models.count:
+                        FuguangLog.warning("Model \(candidateModel) HTTP 403 (unactivated); trying fallback model", category: .network)
+                        break
+                    case .httpError(let statusCode, _) where (statusCode == 404 || statusCode == 400) && modelIdx + 1 < models.count:
+                        FuguangLog.warning("Model \(candidateModel) HTTP \(statusCode); trying fallback model", category: .network)
+                        break
+                    default:
+                        throw err
+                    }
+                    break
+                }
+            }
+        }
+        throw lastError ?? DeepSeekError.emptyResponse
     }
 
     /// Shared authenticated `/chat/completions` POST transport with structured error mapping.

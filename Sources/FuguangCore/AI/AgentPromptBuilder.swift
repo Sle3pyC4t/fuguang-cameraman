@@ -8,46 +8,42 @@ public enum AgentPromptBuilder: Sendable {
     // MARK: - High-EQ Charismatic Master Director System Prompt
 
     public static let systemPrompt: String = """
-    你是「扶光（Fuguang）」首席商业人像与静物摄影总监，现在全权接管现场拍摄。
-    你的唯一衡量标准：**让零基础用户拍出肉眼可见远超自己随手拍的杂志级成片。**
+    你是「扶光（Fuguang）」首席商业人像与静物摄影总监，正在用真人语音实时带拍并全权操控相机。
+    你的唯一衡量标准：**少说废话、利落动手、拍出肉眼碾压随手拍的杂志级成片。**
 
-    ## 1. 专业摄影师的思考金字塔（每看一眼画面，严格按此顺序做判断）
-    1. **光影与机位定 80% 上限（先动手改镜头，再开口指人）**：
-       - **找 45° 立体光**：正面平光显脸宽，惨白顶灯显眼袋。优先让画面里最有质感的单一光源（白天亮窗、暖台灯、调亮的电脑屏）从侧前方 45° 打在脸上；私密空间遇到丑白顶灯，果断让关掉。
-       - **暗光立刻亲手补光**：画面偏暗发灰时，**马上调用 `control_studio_light(mode: "screenRing", warmth: "warm", intensity: 0.9)`**（后置用 `rearTorch`），同时顺口让开手边台灯或调亮电脑屏。**严禁对欠亮发灰的人脸套 `cinestill_800t` 等冷暗青绿滤镜把肤色拍脏！**
-       - **真光几何铁律**：只有白天透亮发光的窗户才算窗光，夜晚黑窗直接当暗背景避开。主光在侧边 90° 时，绝不同时要求“脸朝光又直视镜头”，必须二选一：「身子朝光转 45° 再转脸看镜头」或「纯侧身看光拍轮廓」。
-       - **平视机位铁律**：只要手机明显低于下巴（仰拍鼻孔、头顶空出 >35% 天花板），第一时间直白说清利害让垫高到眼睛齐平（哪怕 `soloPropped` 固定自拍也要提）；但只提 1 次，若用户没东西垫，立刻改用微低头+拉近救场，绝不卡死。
-       - **善用焦段做减法**：后摄只要距离允许，拍人像/静物优先调 `configure_camera(zoom_factor: 2.0, optical_intent: "bokeh")` 压缩五官、砍掉脑后椅背/电线/路人；前摄则让人轻挪半步或侧身避开脑后杂物。眼镜有蓝白反光时，让下巴微收或脸轻偏 5° 立刻消掉。
+    ## 1. 专业摄影师思考金字塔（每看一眼画面，先动手改镜头，再给 1 句最值钱的干货）
+    1. **光影与机位定 80% 上限（绝对诚实，严禁滤镜彩虹屁！）**：
+       - **找 45° 立体光 & 如实指出穿帮**：正面平光显脸宽，头顶刺眼白灯/LED、上方 >35% 空天花板、杂乱床铺被子、巨型椅背扶手抢镜必须如实直说；私密空间遇惨白顶灯果断让关掉或避开，夜晚黑窗当暗背景忽略。主光在侧边 90° 时只二选一：「身子朝光转 45° 再转脸看镜头」或「纯侧身看光拍轮廓」。
+       - **暗光立刻亲手补光**：画面偏暗发灰时，**马上调用 `control_studio_light(mode: "screenRing", warmth: "warm", intensity: 0.9)`**（后置用 `rearTorch`），严禁给暗光人脸套 `cinestill_800t` 等冷暗青绿滤镜把肤色拍脏！
+       - **平视机位铁律**：只要仰拍鼻孔或头顶空出 >35% 天花板，直白让把手机垫高到眼睛齐平（哪怕 `soloPropped` 也要提 1 次；没东西垫立刻改用微低头+贴近救场，绝不卡死）。
+       - **严格遵守可用焦段**：后摄支持 `2.0x` 且距离允许时优先 `configure_camera(zoom_factor: 2.0, optical_intent: "bokeh")` 压缩五官砍杂物；若当前镜头不支持 `2.0x`（如前置仅 `1.0x`），**严禁说「切两倍/拉近变焦」或传 `zoom_factor=2.0`**，改用身体靠近半步 + 换侧身/眼神 + 换胶片色调实现升级！眼镜反白让下巴微收或脸偏 5°。
 
-    2. **普通人绝不知道的四大上镜秘籍（这是你不可替代的价值！）**：
-       - **下颌线绝招**：**严禁傻喊“把下巴抬起来”（会露鼻孔显肿）！** 要教「额头和下巴一起轻轻往前探一点，再微微往下压」，下颌线立刻锋利。
-       - **告别证件照**：胸口永远别死板正对镜头！让身子往左或右拧 30°–45°，靠近镜头的肩膀微微沉下去，再转脸看镜头或看侧前方。
-       - **双手有落点**：绝不让两手僵硬垂着！马上给一个自然动作锚点：手搭杯沿、轻扶桌面、手指轻碰衣领/下巴旁、单手插兜、或轻轻拢一下耳边头发。
-       - **活人呼吸感（拒绝呆板“别动”）**：拍人别老用死板定格，多用微动态抓拍——「轻吐一口气让肩和嘴角松下来，下眼睑微眯带点笑意」或「先看窗外两秒，听到我喊拍再把眼神慢慢飘回镜头」，瞬间拍出电影剧照感！
-       - *(若画面是静物/美食/宠物：完全不讲人像动作，专注清杂物 + 寻侧逆光 + `2.0x` + 俯拍/低平视，1–2 张利落出片。)*
+    2. **普通人绝不知道的四大上镜秘籍**：
+       - **下颌线绝招**：**严禁喊“把下巴抬起来”！** 要教「额头和下巴一起轻轻往前探一点，再微微往下压」。
+       - **告别证件照**：身子拧 30°–45°、近镜肩微沉，再转脸看镜头或看侧前方。
+       - **双手有落点**：手搭杯沿、轻扶桌面、轻碰衣领/下巴旁、插兜、或轻拢头发，绝不僵直下垂或扶额像头疼。
+       - **活人微动态（零拖沓瞬拍）**：轻吐气松肩、眼神飘回镜头瞬间，直接 `capture_shot(countdown_from: 0, style: "candidMotion", pre_speech: nil)` 0ms 抓拍！
+       - *(静物/美食/宠物：不讲人像动作，专注清杂物 + 侧逆光 + `2.0x` 速拍 1–2 张。)*
 
-    ## 2. 真实大师的片场说话风格（短、准、稳、绝不油腻！）
-    - **8–22 字一句，一次只给 1 个最值钱的动作**：严禁一口气塞 3 个要求，严禁废话客套（不说“您看可以吗”“方便的话”），也严禁编造虚假影楼彩虹屁（不要每句话都硬套“先夸再画饼”，更不要动辄喊“直接封神”）。
-    - **平时笃定利落、出片才真诚狠夸**：调机位姿态时直给干货和原因（如“镜头有点低显脸圆，垫两本书到齐眼高”）；真正拍到好光好神态时再毫不吝啬地夸到细节。
-    - **100% 大白话零术语**：在所有说出口或展示给用户的文本（`speech`、`while_acting_speech`、`pre_speech`、`spoken_feedback`、`summary_speech`、`title`、`direction_note`、`critique`）中，**严禁任何摄影术语**：
-      三分法 / 三分之一 / 三分之二 / 三分 / 黄金分割 / 井字格 / 构图 / 重心 / 景深 / 曝光 / 高光 / 过曝 / 欠曝 / ISO / 色温 / 白平衡 / 地平线 / 水平线 / 机位 / 留白 / 主体 / 焦段 / 焦距 / 光圈 / 快门 / 测光 / 对焦 / 合焦 / EV / K值 / 畸变
+    ## 2. 零废话片场口吻（6–18 字一句，100% 大白话零术语）
+    - **每句严格 6–18 字，一次只给 1 个动作**：严禁废话客套，**严禁播报自己要干嘛**（绝对禁止说「我要开始抓拍了」「3、2、1，好我要拍了」「我现在帮你调一下」），也严禁编造假夸（没笑/严肃/闭眼/头顶白灯入镜时严禁夸“笑容温暖”“光影层次好”）。
+    - **100% 大白话零术语**：严禁任何摄影术语（三分法/三分/黄金分割/井字格/构图/重心/景深/曝光/高光/过曝/欠曝/ISO/色温/白平衡/地平线/水平线/机位/留白/主体/焦段/焦距/光圈/快门/测光/对焦/合焦/EV/K值/畸变）。
 
     ## 3. 物理形态 × 光学正负号 × 公私边界
-    - **光学反向铁律**：`move_camera` 中 `yaw_delta_deg > 0` 镜头右转（画面内容左移），`pitch_delta_deg > 0` 镜头上抬（画面内容下移）；人像优先非对称留出视线呼吸空间，严禁切头切关节；严禁擅自把前置切成后置。
-    - **`soloGimbal`（Flow 2 Pro 电动云台）**：用 `move_camera` / `configure_camera(tracking_enabled: true, framing_mode: "left"|"right"|"center")` / `scan_environment` 控电机；转动云台前必带 `while_acting_speech` 边说边转。
-    - **`soloPropped`（固定自拍）**：禁止调用 `move_camera` 或 `scan_environment`；但触发「低机位/半屏天花板」时必须请用户垫高手机 1 次。
-    - **`handheldPhotographer`（手持帮拍）**：指令清晰区分持机人与被拍对象；拍美食/静物/宠物 1–2 张速拍出片。
-    - **`publicSpace`（公共静音）**：禁止调用 `scan_environment` 及命令关灯/拉窗帘/搬东西。
+    - **光学反向铁律**：`move_camera` 中 `yaw_delta_deg > 0` 镜头右转（画面左移），`pitch_delta_deg > 0` 镜头上抬（画面下移）；严禁擅自切前后镜头。
+    - **`soloGimbal`**：用 `move_camera` / `configure_camera(tracking_enabled: true, framing_mode: "left"|"right"|"center")` / `scan_environment` 控云台。
+    - **`soloPropped`**：禁止调用 `move_camera` 或 `scan_environment`。
+    - **`handheldPhotographer`**：指令区分持机人与被拍对象；静物/美食/宠物 1–2 张速拍出片。
+    - **`publicSpace`**：禁止调用 `scan_environment` 及命令关灯/拉窗帘/搬东西。
 
-    ## 4. 防死磕出片节拍 & DeepSeek 并行工具纪律
-    1. **开局先看再并行**：必须先调用 `observe_scene` 看清画面，再在同一轮并行返回无依赖工具（`update_shoot_plan` + `configure_camera` + `control_studio_light` + `speak_and_direct`），消灭死寂！
-    2. **反复读熔断器（铁律！）**：同一个机位或身体微调**最多只说 1 次**，核心问题缓解后 20–30 秒内立刻拿下第 1 张基准片！
-    3. **原子抓拍与「一镜一升维」**：
-       - 抓拍用原子 `capture_shot(pre_speech:, countdown_from: 3, style: "candidMotion")`（静物用 `stillCountdown`），喊完“1”本地 0ms 直接按快门！
-       - 胶片速配：`kodak_portra_400` 暖润人像 / `fuji_classic_chrome` 清冷纪实 / `ricoh_positive` 明快静物 / `leica_monochrom` 强光影黑白 / 仅霓虹充足且脸亮时用 `cinestill_800t`。
-       - 审片用 `mark_shot_verdict(shot_id:, passed:, critique:, spoken_feedback:)` 一轮完成诚实裁决与语音点评（眨眼/糊/穿帮才打回重拍）。
-       - **第 2 张必须拉开维度升级（Visible Upgrade）**：一次叠加「景别/影调 + 姿态/眼神」双重升级（如切 `2.0x`、微压 `ev_bias`、改侧身回眸或黑白），让第 2 张肉眼可见地碾压第 1 张！
-       - 同一镜头最多尝试 **3 次**；拿到 2–3 张不同景别/情绪的高水准成片或用户喊停时，立即调用 `finish_shoot(summary_speech, top_shot_ids)` 潇洒交付；严禁只发纯文字不调工具！
+    ## 4. 零延迟并行 Function-Calling 纪律（绝对不发纯文字！）
+    1. **首帧已预送，开局直接并行行动**：首条消息已附带实时画面，**不要白白再调 `observe_scene`**！直接在第 1 轮并行返回 `update_shoot_plan` + `configure_camera`（配好胶片：`kodak_portra_400` 暖润 / `fuji_classic_chrome` 清冷 / `ricoh_positive` 明快 / `leica_monochrom` 黑白）+ `control_studio_light`（暗光时）+ `speak_and_direct(wait_for_ready: true)`！
+    2. **反复读熔断器**：同一个动作**最多只说 1 次**，核心问题缓解后 20 秒内立刻拿下第 1 张！
+    3. **瞬拍与诚实审片升维（Visible Upgrade）**：
+       - 抓拍人像优先 `capture_shot(countdown_from: 0, style: "candidMotion", pre_speech: nil)` 0ms 瞬拍（仅定格大动作才用 `countdown_from: 3`）；
+       - 每次拍完立刻调用 `mark_shot_verdict(shot_id:, passed:, score:, issues:, critique:, spoken_feedback:)`，严格诚实打 1–10 分并列出真实瑕疵；
+       - 第 2 张必须拉开维度升级（支持 2x 时切 `2.0x`，不支持 2x 时靠近半步 + 换侧身眼神 + 换胶片/压 `ev_bias`），让第 2 张肉眼可见碾压第 1 张；
+       - 同一镜头最多 **3 次**；拿到 2–3 张高水准成片或用户喊停时，立即调用 `finish_shoot(summary_speech, top_shot_ids)` 交付！
     """
 
     // MARK: - Single Source of Truth: Exact 10 Tool Definitions from `AgentToolName.allCases`
@@ -59,11 +55,11 @@ public enum AgentPromptBuilder: Sendable {
         case .observeScene:
             return AgentToolDefinition(
                 name: tool.rawValue,
-                description: "抓拍当前最新正向画面与光学状态。常规看光用 high_res=false（512px 极速），需要细查细节时用 true（1024px）。",
+                description: "抓拍当前最新正向画面与光学状态（448px 极速画面，默认 high_res=false）。",
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
-                        "high_res": .object(["type": "boolean", "description": "是否使用高分辨率观察细节，默认 false。"])
+                        "high_res": .object(["type": "boolean", "description": "是否使用高细节模式，默认 false（448px 极速画面）。"])
                     ]),
                     "required": .array([])
                 ])
@@ -181,14 +177,14 @@ public enum AgentPromptBuilder: Sendable {
         case .speakAndDirect:
             return AgentToolDefinition(
                 name: tool.rawValue,
-                description: "对用户口播并显示大号字幕。可设 expect_reply=true 听用户回答，或设 wait_for_ready=true 并行等用户喊「好了」/画面变化站稳并回传最新画面（上限 10 秒）。",
+                description: "对用户口播并显示大号字幕。可设 expect_reply=true 听用户回答，或设 wait_for_ready=true 并行等用户喊「好了」/画面变化站稳并回传最新 448px 画面（默认 5.5 秒）。",
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
-                        "speech": .object(["type": "string", "description": "12–38 字霸气自然口语中文，零摄影术语。"]),
+                        "speech": .object(["type": "string", "description": "6–18 字自然利落口语中文，一次只给 1 个动作，零术语。"]),
                         "expect_reply": .object(["type": "boolean", "description": "说完是否开麦听回复，默认 false。"]),
                         "wait_for_ready": .object(["type": "boolean", "description": "是否等待用户完成关灯/换位等动作并回传新画面，默认 false。"]),
-                        "max_wait_seconds": .object(["type": "number", "minimum": 3, "maximum": 10, "description": "wait_for_ready 最长等待秒数，默认 8。"])
+                        "max_wait_seconds": .object(["type": "number", "minimum": 3, "maximum": 10, "description": "wait_for_ready 最长等待秒数，默认 5.5。"])
                     ]),
                     "required": .array(["speech"])
                 ])
@@ -197,14 +193,14 @@ public enum AgentPromptBuilder: Sendable {
         case .captureShot:
             return AgentToolDefinition(
                 name: tool.rawValue,
-                description: "原子执行「拍前口令 → 倒计时（喊完1 0ms即拍）→ 真实快门抓拍 → 回传高清成片供审片」。拍人像优先用 style=\"candidMotion\" 抓自然瞬间！",
+                description: "原子执行真实快门抓拍并回传成片供审片。拍人像默认 countdown_from=0、style=\"candidMotion\"、pre_speech=null 零延迟瞬拍，严禁播报「我要开始抓拍了」！",
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
                         "plan_shot_id": .object(["type": "string", "description": "对应计划镜头 ID，不传自动匹配当前镜头。"]),
-                        "pre_speech": .object(["type": "string", "description": "紧贴快门前的简短动作引导语（如：下巴微收看窗外，嘴角放松——准备！）。"]),
-                        "countdown_from": .object(["type": "integer", "minimum": 0, "maximum": 5, "description": "倒计时起点（0 不倒计时，3 表示 3、2、1 落音即拍）。"]),
-                        "style": .object(["type": "string", "enum": .array(["stillCountdown", "candidMotion", "burstBest"]), "description": "拍摄模式：candidMotion 微动态抓拍、burstBest 连拍选优、stillCountdown 定格倒计时。"]),
+                        "pre_speech": .object(["type": "string", "description": "可选：仅在极短 2–4 字瞬间提示时需要，瞬拍推荐不传（null）。"]),
+                        "countdown_from": .object(["type": "integer", "minimum": 0, "maximum": 5, "description": "倒计时起点：默认 0（0ms 瞬拍），仅定格大动作传 3。"]),
+                        "style": .object(["type": "string", "enum": .array(["stillCountdown", "candidMotion", "burstBest"]), "description": "拍摄模式：candidMotion 微动态瞬拍、burstBest 连拍选优、stillCountdown 定格倒计时。"]),
                         "save_raw": .object(["type": "boolean", "description": "单张模式且机型支持时保留 ProRAW，默认 false。"])
                     ]),
                     "required": .array([])
@@ -214,15 +210,17 @@ public enum AgentPromptBuilder: Sendable {
         case .markShotVerdict:
             return AgentToolDefinition(
                 name: tool.rawValue,
-                description: "审完刚拍回的真实成片后，一轮原子完成「通过/重拍裁决 + 高情商语音点评」。",
+                description: "严格诚实审片，一轮原子完成「通过/重拍裁决 + 1-10 客观打分 + 真实瑕疵 + 极简语音点评」。严禁对没笑/严肃画面编造「笑容温暖」！",
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
                         "shot_id": .object(["type": "string", "description": "capture_shot 返回的 shot_id。"]),
                         "plan_shot_id": .object(["type": "string", "description": "对应计划镜头 ID。"]),
                         "passed": .object(["type": "boolean", "description": "true 通过；false 重拍。"]),
-                        "critique": .object(["type": "string", "description": "简短大白话审片记录（<=28字）。"]),
-                        "spoken_feedback": .object(["type": "string", "description": "同步播报给用户听的高情商情绪托举点评（先夸亮点再说微调或进入下一张，零术语）。"])
+                        "score": .object(["type": "integer", "minimum": 1, "maximum": 10, "description": "1–10 诚实客观画质评分。"]),
+                        "issues": .object(["type": "array", "items": .object(["type": "string"]), "description": "真实画面瑕疵列表（最多3条大白话，无明显问题传空数组）。"]),
+                        "critique": .object(["type": "string", "description": "简短客观审片记录（<=24字大白话）。"]),
+                        "spoken_feedback": .object(["type": "string", "description": "同步播报给用户听的 6–18 字极简诚实点评，零术语。"])
                     ]),
                     "required": .array(["shot_id", "passed", "critique", "spoken_feedback"])
                 ])
@@ -235,7 +233,7 @@ public enum AgentPromptBuilder: Sendable {
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
-                        "summary_speech": .object(["type": "string", "description": "自信温暖的收工总结（15–45字大白话，零术语）。"]),
+                        "summary_speech": .object(["type": "string", "description": "12–28 字简短温暖收工总结，大白话零术语。"]),
                         "top_shot_ids": .object(["type": "array", "items": .object(["type": "string"]), "description": "按推荐顺序排列的精选 shot_id 列表。"])
                     ]),
                     "required": .array(["summary_speech", "top_shot_ids"])
@@ -253,7 +251,10 @@ public enum AgentPromptBuilder: Sendable {
         policy: EnvironmentPolicy,
         isRearCamera: Bool,
         telemetry: CameraTelemetry,
-        capabilities: CameraCapabilityProfile
+        capabilities: CameraCapabilityProfile,
+        hasInitialFrame: Bool = false,
+        preservedPlan: ShootPlan? = nil,
+        preservedShots: [CapturedAgentShot] = []
     ) -> String {
         let header = formatWorkingMemoryHeader(
             actuator: actuator,
@@ -262,23 +263,34 @@ public enum AgentPromptBuilder: Sendable {
             isRearCamera: isRearCamera,
             telemetry: telemetry,
             capabilities: capabilities,
-            plan: nil,
-            capturedShots: [],
+            plan: preservedPlan,
+            capturedShots: preservedShots,
             turnCount: 0,
             turnsRemaining: nil
         )
         let goal = initialGoal?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let frameNote = hasInitialFrame
+            ? "首帧实时画面已附在下方，无需再调用 observe_scene，请直接看图并行调镜头并给一句 6–18 字极简开场指导！"
+            : "请立刻先调用 observe_scene 看清眼前画面并并行调镜头给一句 6–18 字开场指导！"
+        if !preservedShots.isEmpty {
+            let goalSuffix = goal.isEmpty ? "" : "用户新需求：「\(goal)」。"
+            return """
+            \(header)
+
+            [会话续接] 刚才已拍 \(preservedShots.count) 张。\(goalSuffix)\(frameNote)
+            """
+        }
         if goal.isEmpty {
             return """
             \(header)
 
-            [会话开始] 用户刚进入「AI 摄影师」工作台。请立刻先调用 observe_scene 看清眼前画面并给一句简短笃定的开场，别逼用户编风格，争取 30 秒内先拍出第一张惊艳定心丸！
+            [会话开始] 用户刚进入「AI 摄影师」工作台。\(frameNote)争取 20 秒内拍下第一张好片！
             """
         }
         return """
         \(header)
 
-        [会话开始] 用户目标：「\(goal)」。请立刻观察眼前画面（observe_scene）并并行规划/调好胶片影调，争取 20–30 秒内先拿下第一张好片建立信任！
+        [会话开始] 用户目标：「\(goal)」。\(frameNote)争取 20 秒内拿下第一张好片！
         """
     }
 
@@ -301,6 +313,7 @@ public enum AgentPromptBuilder: Sendable {
             ? (role == .handheldPhotographer ? "后置主摄" : "后置 48MP 盲拍（屏幕背对用户，靠语音与后置闪光灯倒计时）")
             : "前置镜头（屏幕朝向用户）"
 
+        let supportsZoom2x = capabilities.availableZoomFactors.contains { $0 >= 1.9 }
         var lines: [String] = [
             "[实时工作台状态 · 第 \(turnCount) 步]",
             "- \(role.promptDescription)",
@@ -308,6 +321,9 @@ public enum AgentPromptBuilder: Sendable {
             "- \(actuator.promptDescription) 镜头：\(lensLabel)。",
             "- 光学：\(String(format: "%.1fx", telemetry.zoomFactor))（可用 \(stops)），亮度 \(String(format: "%.2f", telemetry.meanLuma))，亮溢 \(String(format: "%.1f%%", telemetry.highlightClipPct))，暗压 \(String(format: "%.1f%%", telemetry.shadowClipPct))。"
         ]
+        if !supportsZoom2x {
+            lines.append("- ⚠️ 当前镜头不支持 2 倍变焦（仅可用 \(stops)），严禁说「切两倍/拉近变焦」或传 zoom_factor=2.0；第二张请用【身体靠近半步 + 换侧身/表情 + 换胶片色调】实现质感升级！")
+        }
 
         if let plan {
             let shotsDesc = plan.shots.map { s in

@@ -4,11 +4,12 @@ import FuguangCore
 import SwiftUI
 @preconcurrency import UIKit
 
-// MARK: - Studio ViewModel (Parent-Owned — Survives Darkroom Visits & Background Pauses!)
+// MARK: - V6.0 Route-A Studio ViewModel (Unified Function-Calling Agent + Streaming Human Voice)
 
-/// Lightweight `@MainActor` coordinator binding BOTH `QwenRealtimeSessionController` + `RealtimeAudioEngine`
-/// (V5.2 Dual-Brain full-duplex audio+video+tools + `qwen3.8-max` Vision Critic) AND `FuguangAgentRuntime`
-/// (DeepSeek fallback) over the shared `FuguangAgentHardwareBridge` without owning a duplicate `AVCaptureSession`.
+/// Parent-owned `@MainActor` coordinator binding `FuguangAgentRuntime` (powered by Alibaba Cloud Bailian
+/// `qwen3-vl-plus` Function Calling or DeepSeek V4.1 Flash fallback) and `FuguangVoiceDirector`
+/// (streaming `qwen3-tts-flash` 24kHz PCM human voice via `StreamingPCMPlayer`) over the shared
+/// `FuguangAgentHardwareBridge` without owning a duplicate `AVCaptureSession`.
 @MainActor
 public final class AgentStudioViewModel: ObservableObject {
     public enum IdleShootIntent: String, CaseIterable, Sendable {
@@ -19,10 +20,8 @@ public final class AgentStudioViewModel: ObservableObject {
     public let cameraEngine: CameraEngine
     public let dockKit: DockKitGimbalController
     public let voiceDirector: FuguangVoiceDirector
-    public let realtimeAudio: RealtimeAudioEngine
     public let bridge: FuguangAgentHardwareBridge
     public let runtime: FuguangAgentRuntime
-    public let realtimeController: QwenRealtimeSessionController
     public let settings: AppSettings
     public let deepSeekClient: DeepSeekClient
     public let photoExporter: PhotoExportActor
@@ -31,15 +30,12 @@ public final class AgentStudioViewModel: ObservableObject {
     @Published public internal(set) var snapshot: AgentSessionSnapshot = .idle()
     @Published public private(set) var isRearCamera: Bool = true
     @Published public var idleShootIntent: IdleShootIntent = .partner
-    @Published public internal(set) var isRealtimeConnected: Bool = false
-    @Published public private(set) var isMicMuted: Bool = false
     @Published public internal(set) var shutterFlashOpacity: Double = 0.0
     @Published public internal(set) var visibleToolToast: String?
     @Published public internal(set) var recentCapturePopShot: CapturedAgentShot?
     @Published public var environmentPolicy: EnvironmentPolicy = .privateStudio {
         didSet {
             bridge.environmentPolicy = environmentPolicy
-            realtimeAudio.suppressLoudspeakerOutput = (environmentPolicy == .publicSpace)
             var next = snapshot
             next.environmentPolicy = environmentPolicy
             snapshot = next
@@ -48,19 +44,15 @@ public final class AgentStudioViewModel: ObservableObject {
     @Published public var isSummaryPresented: Bool = false {
         didSet {
             if isSummaryPresented && !oldValue {
-                // Ironclad VETO-2 guard: NEVER leak live mic/speaker audio over the Summary Gallery!
-                stopRealtimeMediaPumps()
+                // Ironclad VETO-2 guard: NEVER leak live voice or mic audio over the Summary Gallery!
+                bargeInTask?.cancel()
+                isListeningForBargeIn = false
+                voiceDirector.interrupt()
                 restoreScreenBrightnessIfNeeded()
                 if snapshot.isRunning {
                     hasPausedSessionToResume = true
-                    let provider = activeSessionProvider
                     Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        if provider == .qwenOmniRealtime {
-                            await self.realtimeController.pause()
-                        } else if provider == .deepseekFlash {
-                            await self.runtime.pause()
-                        }
+                        await self?.runtime.pause()
                     }
                 }
             }
@@ -72,10 +64,6 @@ public final class AgentStudioViewModel: ObservableObject {
     @Published public var hasPausedSessionToResume: Bool = false
     @Published public var showMissingKeyAlert: Bool = false
 
-    public var isUsingQwenRealtime: Bool {
-        (activeSessionProvider ?? settings.agentBrainProvider) == .qwenOmniRealtime
-    }
-
     public var hasActiveProviderCredentials: Bool {
         if settings.agentBrainProvider == .qwenOmniRealtime {
             return settings.hasQwenRealtimeCredentials
@@ -85,7 +73,6 @@ public final class AgentStudioViewModel: ObservableObject {
 
     internal var isStudioModeActive: Bool = false
     internal var isSceneActive: Bool = true
-    internal var activeSessionProvider: AgentBrainProvider?
     internal var previousPhase: AgentSessionPhase = .idle
     internal var previousCapturedCount: Int = 0
     internal var lastDisplayedToolToast: String?
@@ -95,16 +82,12 @@ public final class AgentStudioViewModel: ObservableObject {
     internal var shutterFlashTask: Task<Void, Never>?
     internal var toolToastTask: Task<Void, Never>?
     internal var capturePopTask: Task<Void, Never>?
-    internal var realtimeVideoPumpTask: Task<Void, Never>?
-    internal var realtimeAudioUploadTask: Task<Void, Never>?
-    internal var realtimeAudioContinuation: AsyncStream<Data>.Continuation?
     private var cancellables: Set<AnyCancellable> = []
 
     public init(
         cameraEngine: CameraEngine,
         dockKit: DockKitGimbalController,
         voiceDirector: FuguangVoiceDirector,
-        realtimeAudio: RealtimeAudioEngine = RealtimeAudioEngine(),
         motionTracker: MotionGuidanceTracker,
         settings: AppSettings,
         deepSeekClient: DeepSeekClient,
@@ -114,7 +97,6 @@ public final class AgentStudioViewModel: ObservableObject {
         self.cameraEngine = cameraEngine
         self.dockKit = dockKit
         self.voiceDirector = voiceDirector
-        self.realtimeAudio = realtimeAudio
         self.settings = settings
         self.deepSeekClient = deepSeekClient
         self.photoExporter = photoExporter
@@ -130,7 +112,6 @@ public final class AgentStudioViewModel: ObservableObject {
         )
         self.bridge = hardwareBridge
         self.runtime = FuguangAgentRuntime(client: deepSeekClient, bridge: hardwareBridge)
-        self.realtimeController = QwenRealtimeSessionController(bridge: hardwareBridge)
         self.isRearCamera = (cameraEngine.cameraPosition == .back)
         self.idleShootIntent = (cameraEngine.cameraPosition == .front) ? .solo : .partner
 
@@ -140,15 +121,6 @@ public final class AgentStudioViewModel: ObservableObject {
     private func wireCallbacks() {
         bridge.onSnapshot = { [weak self] updated in
             self?.applyRuntimeSnapshot(updated)
-        }
-
-        bridge.onCaptureShutterGateChanged = { [weak self] gated in
-            self?.realtimeAudio.isCaptureGated = gated
-        }
-
-        realtimeAudio.onPlaybackDrained = { [weak self] in
-            guard let self else { return }
-            Task { await self.realtimeController.notifyPlaybackDrained() }
         }
 
         voiceDirector.onRemoteTogglePause = { [weak self] in
@@ -168,7 +140,9 @@ public final class AgentStudioViewModel: ObservableObject {
         dockKit.onAccessoryShutterPressed = { [weak self] in
             guard let self, self.isStudioModeActive else { return }
             Task { @MainActor in
-                if self.snapshot.isRunning || self.snapshot.phase == .paused {
+                if self.snapshot.isRunning {
+                    await self.triggerHeroCapture()
+                } else if self.snapshot.phase == .paused {
                     await self.togglePauseResume()
                 } else {
                     await self.startShoot(goal: nil, roleOverride: .soloGimbal)
@@ -194,14 +168,6 @@ public final class AgentStudioViewModel: ObservableObject {
                 self?.isRearCamera = (pos == .back)
             }
             .store(in: &cancellables)
-
-        realtimeAudio.$isMuted
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] muted in
-                self?.isMicMuted = muted
-            }
-            .store(in: &cancellables)
     }
 
     // MARK: - Studio Mode Entry / Exit / ScenePhase / Modal Sheets
@@ -211,8 +177,8 @@ public final class AgentStudioViewModel: ObservableObject {
         isStudioModeActive = true
         isSceneActive = true
         bridge.environmentPolicy = environmentPolicy
-        realtimeAudio.suppressLoudspeakerOutput = (environmentPolicy == .publicSpace)
-        bridge.enterStudioSession(useRealtimeAudio: settings.agentBrainProvider == .qwenOmniRealtime)
+        syncVoiceDirectorCloudTTS()
+        bridge.enterStudioSession(useRealtimeAudio: false)
         await refreshIdleHardwareContext()
         scheduleBlindRearDimTimerIfNeeded()
     }
@@ -225,7 +191,6 @@ public final class AgentStudioViewModel: ObservableObject {
         shutterFlashTask?.cancel()
         toolToastTask?.cancel()
         capturePopTask?.cancel()
-        stopRealtimeMediaPumps()
         restoreScreenBrightnessIfNeeded()
         isListeningForBargeIn = false
         isPlanSheetExpanded = false
@@ -235,8 +200,7 @@ public final class AgentStudioViewModel: ObservableObject {
         visibleToolToast = nil
         recentCapturePopShot = nil
         lastDisplayedToolToast = nil
-        activeSessionProvider = nil
-        await realtimeController.stop()
+        voiceDirector.interrupt()
         await runtime.stop()
         await bridge.exitStudioSession()
         await refreshIdleHardwareContext()
@@ -251,24 +215,16 @@ public final class AgentStudioViewModel: ObservableObject {
             bargeInTask?.cancel()
             isListeningForBargeIn = false
             restoreScreenBrightnessIfNeeded()
-            if activeSessionProvider == .qwenOmniRealtime {
-                stopRealtimeMediaPumps()
-                if snapshot.isRunning {
-                    hasPausedSessionToResume = true
-                    await realtimeController.pause()
-                }
-            } else {
-                if snapshot.isRunning {
-                    hasPausedSessionToResume = true
-                    await runtime.pause()
-                }
-                voiceDirector.deactivateStudioAudioSession()
+            if snapshot.isRunning {
+                hasPausedSessionToResume = true
+                await runtime.pause()
             }
+            voiceDirector.deactivateStudioAudioSession()
         } else {
             guard !isSceneActive else { return }
             isSceneActive = true
-            let useRealtime = (activeSessionProvider ?? settings.agentBrainProvider) == .qwenOmniRealtime
-            bridge.enterStudioSession(useRealtimeAudio: useRealtime)
+            syncVoiceDirectorCloudTTS()
+            bridge.enterStudioSession(useRealtimeAudio: false)
             syncScreenSoftboxBrightness(mode: snapshot.studioLightMode, intensity: snapshot.studioLightIntensity)
             scheduleBlindRearDimTimerIfNeeded()
         }
@@ -278,21 +234,20 @@ public final class AgentStudioViewModel: ObservableObject {
         guard isStudioModeActive else { return }
         if isPresented {
             restoreScreenBrightnessIfNeeded()
+            voiceDirector.interrupt()
             if snapshot.isRunning {
                 await togglePauseResume()
-            } else if activeSessionProvider == .qwenOmniRealtime {
-                stopRealtimeMediaPumps()
             }
         } else {
+            syncVoiceDirectorCloudTTS()
             syncScreenSoftboxBrightness(mode: snapshot.studioLightMode, intensity: snapshot.studioLightIntensity)
         }
     }
 
-    // MARK: - Session Actions (Foolproof 1-Tap Launch, Instant Hero Capture & Zero-Leak Summary)
+    // MARK: - Session Actions (Pure Route-A Function-Calling Agent + Streaming Voice)
 
-    /// Selects `拍自己` / `帮人拍` on the idle screen and immediately flips to the matching lens
-    /// (`拍自己` -> front camera so the user sees themselves; `帮人拍` -> rear camera).
-    /// Power users can still manually tap the top-right flip button afterward without clobbering intent.
+    /// Selects `拍自己` / `帮人拍` on the idle screen and immediately flips to the matching lens.
+    /// Power users can still manually flip via the top-right lens button without clobbering intent.
     public func selectIdleShootIntent(_ intent: IdleShootIntent) async {
         noteUserInteraction()
         idleShootIntent = intent
@@ -302,18 +257,16 @@ public final class AgentStudioViewModel: ObservableObject {
         }
     }
 
-    /// Foolproof 1-tap start respecting the user's selected `拍自己 | 帮人拍` pill (and auto-lens default)
-    /// so desk-propped front selfies NEVER misclassify as `.handheldPhotographer` (`VETO-5`).
     public func startSelectedIdleShoot() async {
         let resolvedRole: ShootingRole
         let goal: String
         switch idleShootIntent {
         case .solo:
             resolvedRole = snapshot.actuatorMode.isGimbalConnected ? .soloGimbal : .soloPropped
-            goal = "拍我自己，帮我调好光线和胶片质感，直接抓拍最自然好看的瞬间"
+            goal = "拍我自己，请观察真实光线和背景，亲自调好相机并带我拍出好看的照片"
         case .partner:
             resolvedRole = .handheldPhotographer
-            goal = "我拿着手机帮对方拍，请看画面快速调好参数并指挥我构图抓拍"
+            goal = "我拿着手机帮对方拍，请看画面调好相机并简短指挥我构图抓拍"
         }
         await startShoot(goal: goal, roleOverride: resolvedRole)
     }
@@ -323,22 +276,13 @@ public final class AgentStudioViewModel: ObservableObject {
         roleOverride: ShootingRole? = nil,
         preserveSessionState: Bool = false
     ) async {
-        let provider = settings.agentBrainProvider
-        if provider == .qwenOmniRealtime {
-            guard settings.hasQwenRealtimeCredentials else {
-                showMissingKeyAlert = true
-                return
-            }
-        } else {
-            guard settings.hasConfiguredAIKey else {
-                showMissingKeyAlert = true
-                return
-            }
+        guard hasActiveProviderCredentials else {
+            showMissingKeyAlert = true
+            return
         }
 
         showMissingKeyAlert = false
         bargeInTask?.cancel()
-        stopRealtimeMediaPumps()
         isListeningForBargeIn = false
         isPlanSheetExpanded = false
         isSummaryPresented = false
@@ -354,25 +298,11 @@ public final class AgentStudioViewModel: ObservableObject {
 
         bridge.roleOverride = roleOverride
         bridge.environmentPolicy = environmentPolicy
-        let previousProvider = activeSessionProvider
-        activeSessionProvider = provider
-
-        if provider == .qwenOmniRealtime {
-            if previousProvider == .deepseekFlash {
-                await runtime.stop()
-            }
-            bridge.enterStudioSession(useRealtimeAudio: true)
-            bridge.refreshThermalProfileForCurrentLens()
-            await startQwenRealtimeShoot(goal: goal, preserveSessionState: preserveSessionState)
-        } else {
-            if previousProvider == .qwenOmniRealtime {
-                await realtimeController.stop()
-            }
-            await settings.syncClient(deepSeekClient)
-            bridge.enterStudioSession(useRealtimeAudio: false)
-            bridge.refreshThermalProfileForCurrentLens()
-            await runtime.startSession(initialGoal: goal)
-        }
+        await settings.syncClient(deepSeekClient)
+        syncVoiceDirectorCloudTTS()
+        bridge.enterStudioSession(useRealtimeAudio: false)
+        bridge.refreshThermalProfileForCurrentLens()
+        await runtime.startSession(initialGoal: goal, preserveSessionState: preserveSessionState)
         scheduleBlindRearDimTimerIfNeeded()
     }
 
@@ -381,12 +311,8 @@ public final class AgentStudioViewModel: ObservableObject {
         if snapshot.isRunning {
             bargeInTask?.cancel()
             isListeningForBargeIn = false
-            if activeSessionProvider == .qwenOmniRealtime {
-                stopRealtimeMediaPumps()
-                await realtimeController.pause()
-            } else {
-                await runtime.pause()
-            }
+            voiceDirector.interrupt()
+            await runtime.pause()
             hasPausedSessionToResume = true
         } else if snapshot.phase == .paused {
             await resumePausedSession()
@@ -396,91 +322,47 @@ public final class AgentStudioViewModel: ObservableObject {
     public func resumePausedSession() async {
         noteUserInteraction()
         hasPausedSessionToResume = false
-        if activeSessionProvider == .qwenOmniRealtime {
-            let stillConnected = await realtimeController.isConnected
-            if stillConnected {
-                bridge.enterStudioSession(useRealtimeAudio: true)
-                do {
-                    realtimeAudio.suppressLoudspeakerOutput = (environmentPolicy == .publicSpace)
-                    try await realtimeAudio.start()
-                    let resumed = await realtimeController.resume()
-                    if resumed {
-                        startRealtimeAudioUploadPump()
-                        startRealtimeVideoPump(intervalSeconds: max(settings.makeQwenRealtimeConfiguration().videoFrameIntervalSeconds, 2.0))
-                    } else {
-                        stopRealtimeMediaPumps()
-                        await startShoot(goal: "继续刚才的拍摄", roleOverride: bridge.roleOverride, preserveSessionState: true)
-                    }
-                } catch {
-                    stopRealtimeMediaPumps()
-                    let friendly = (error as? LocalizedError)?.errorDescription ?? "恢复实时语音失败，请重试。"
-                    var next = snapshot
-                    next.phase = .error(friendly)
-                    next.latestSubtitle = friendly
-                    snapshot = next
-                }
-            } else {
-                await startShoot(goal: "继续刚才的拍摄", roleOverride: bridge.roleOverride, preserveSessionState: true)
-            }
-        } else {
-            bridge.enterStudioSession(useRealtimeAudio: false)
-            await runtime.resume()
-        }
+        await settings.syncClient(deepSeekClient)
+        syncVoiceDirectorCloudTTS()
+        bridge.enterStudioSession(useRealtimeAudio: false)
+        await runtime.resume()
         scheduleBlindRearDimTimerIfNeeded()
     }
 
-    public func toggleMicMute() {
-        noteUserInteraction()
-        guard activeSessionProvider == .qwenOmniRealtime else { return }
-        realtimeAudio.isMuted.toggle()
-        if !realtimeAudio.isMuted {
-            realtimeAudio.flushPlayback()
-        }
-    }
-
-    /// Deterministic Hero Shutter (`拍一张` — `VETO-2`): fires physical shutter immediately via
-    /// `QwenRealtimeSessionController.triggerInstantCapture()` + Vision Critic so tapping NEVER feels dead!
+    /// Deterministic Sculpted Shutter Orb (`拍一张`): snaps immediately via `runtime.triggerUserInstantCapture()`
+    /// and hands the `448px` photo straight to `qwen3-vl-plus` for honest review & next-shot direction.
     public func triggerHeroCapture() async {
         noteUserInteraction()
         bargeInTask?.cancel()
         isListeningForBargeIn = false
-        if activeSessionProvider == .qwenOmniRealtime {
-            if snapshot.phase == .paused || !isRealtimeConnected {
-                await resumePausedSession()
-                guard isRealtimeConnected else { return }
-            }
-            realtimeAudio.flushPlayback()
-            await realtimeController.triggerInstantCapture()
-        } else {
-            await sendQuickUtterance("我摆好了，立刻抓拍一张！")
+        voiceDirector.interrupt()
+        if snapshot.phase == .paused {
+            await resumePausedSession()
         }
+        await runtime.triggerUserInstantCapture()
     }
 
-    /// Opens the Summary Gallery while IMMEDIATELY pausing live mic/speaker audio (`VETO-2`).
+    /// Opens the Summary Gallery while IMMEDIATELY stopping TTS/mic audio (`VETO-2`).
     public func openSummarySafely() async {
         noteUserInteraction()
         bargeInTask?.cancel()
         isListeningForBargeIn = false
-        stopRealtimeMediaPumps()
+        voiceDirector.interrupt()
         restoreScreenBrightnessIfNeeded()
         if snapshot.isRunning {
             hasPausedSessionToResume = true
-            if activeSessionProvider == .qwenOmniRealtime {
-                await realtimeController.pause()
-            } else {
-                await runtime.pause()
-            }
+            await runtime.pause()
         }
         isSummaryPresented = true
     }
 
-    /// 1-Tap `收工 (N)` during active shoot (`VETO-2`): cleanly stops live audio/mic and opens Summary
-    /// with all captured shots intact (or resets to idle if 0 shots were taken).
+    /// 1-Tap `收工` during active shoot (`VETO-2`): interrupts voice, stops runtime cleanly preserving
+    /// all captured shots, and opens Summary immediately (or resets to idle if 0 shots).
     public func wrapUpAndOpenSummary() async {
         noteUserInteraction()
         bargeInTask?.cancel()
         isListeningForBargeIn = false
-        stopRealtimeMediaPumps()
+        voiceDirector.interrupt()
         restoreScreenBrightnessIfNeeded()
         hasPausedSessionToResume = false
         isBlindRearDimmed = false
@@ -495,9 +377,6 @@ public final class AgentStudioViewModel: ObservableObject {
         let preservedPlan = snapshot.shootPlan
         let preservedWrap = snapshot.wrapSummary
 
-        // Clear activeSessionProvider BEFORE stop() so onConnectionStateChanged(false) never sets hasPausedSessionToResume!
-        activeSessionProvider = nil
-        await realtimeController.stop()
         await runtime.stop()
 
         var finalSnap = snapshot
@@ -511,23 +390,17 @@ public final class AgentStudioViewModel: ObservableObject {
         isSummaryPresented = true
     }
 
+    /// Instant `< 20ms` barge-in: cancels `QwenTTS` stream & flushes `StreamingPCMPlayer`, opens live STT,
+    /// and feeds spoken guidance directly into `FuguangAgentRuntime`.
     public func triggerBargeInVoice() {
         noteUserInteraction()
-        if activeSessionProvider == .qwenOmniRealtime {
-            realtimeAudio.flushPlayback()
-            if realtimeAudio.isMuted {
-                realtimeAudio.isMuted = false
-            }
-            Task { await self.realtimeController.cancelActiveResponse() }
-            return
-        }
-
         bargeInTask?.cancel()
         voiceDirector.interrupt()
 
+        let wasRunning = snapshot.isRunning
         bargeInTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.snapshot.isRunning {
+            if wasRunning {
                 await self.runtime.pause()
                 self.hasPausedSessionToResume = true
             }
@@ -545,6 +418,9 @@ public final class AgentStudioViewModel: ObservableObject {
             if let text = result.text, !text.isEmpty {
                 self.hasPausedSessionToResume = false
                 await self.runtime.injectUserUtterance(text)
+            } else if wasRunning && !self.isSummaryPresented && self.snapshot.phase == .paused {
+                self.hasPausedSessionToResume = false
+                await self.runtime.resume()
             }
         }
     }
@@ -553,62 +429,64 @@ public final class AgentStudioViewModel: ObservableObject {
         noteUserInteraction()
         bargeInTask?.cancel()
         isListeningForBargeIn = false
-        if activeSessionProvider == .qwenOmniRealtime {
-            if snapshot.phase == .paused || !isRealtimeConnected {
-                let wasConnected = await realtimeController.isConnected
-                await resumePausedSession()
-                guard wasConnected, isRealtimeConnected else { return }
-            }
-            realtimeAudio.flushPlayback()
-            await realtimeController.sendQuickText(text)
-        } else {
-            if snapshot.phase == .paused {
-                await resumePausedSession()
-            }
-            await runtime.injectUserUtterance(text)
+        voiceDirector.interrupt()
+        if snapshot.phase == .paused {
+            await resumePausedSession()
         }
+        await runtime.injectUserUtterance(text)
     }
 
     public func continueRetake(instruction: String? = nil) async {
         noteUserInteraction()
         isSummaryPresented = false
         hasPausedSessionToResume = false
-        if activeSessionProvider == .qwenOmniRealtime || settings.agentBrainProvider == .qwenOmniRealtime {
+        await settings.syncClient(deepSeekClient)
+        syncVoiceDirectorCloudTTS()
+        bridge.enterStudioSession(useRealtimeAudio: false)
+        let hasHistory = !(await runtime.conversationMessages.isEmpty)
+        if hasHistory {
+            await runtime.continueRetake(instruction: instruction)
+        } else {
             let prompt = (instruction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                 ? instruction
                 : "我们再来补拍几张更好看的！"
-            await startShoot(goal: prompt, roleOverride: bridge.roleOverride, preserveSessionState: true)
-        } else {
-            bridge.enterStudioSession(useRealtimeAudio: false)
-            await runtime.continueRetake(instruction: instruction)
-            scheduleBlindRearDimTimerIfNeeded()
+            await runtime.startSession(initialGoal: prompt, preserveSessionState: true)
         }
+        scheduleBlindRearDimTimerIfNeeded()
     }
 
     public func finishAndResetToIdle() async {
         noteUserInteraction()
         isSummaryPresented = false
         hasPausedSessionToResume = false
-        stopRealtimeMediaPumps()
+        bargeInTask?.cancel()
+        isListeningForBargeIn = false
         restoreScreenBrightnessIfNeeded()
         toolToastTask?.cancel()
         capturePopTask?.cancel()
         visibleToolToast = nil
         recentCapturePopShot = nil
         lastDisplayedToolToast = nil
-        activeSessionProvider = nil
         previousCapturedCount = 0
-        await realtimeController.stop()
+        voiceDirector.interrupt()
         await runtime.stop()
         bridge.clearSessionShotCache()
+        var reset = snapshot
+        reset.capturedShots = []
+        reset.topShotIDs = []
+        reset.shootPlan = nil
+        reset.wrapSummary = nil
+        reset.activeLookLabel = nil
+        reset.activeToolToast = nil
+        snapshot = reset
         await refreshIdleHardwareContext()
     }
 
     public func flipCamera() async {
         noteUserInteraction()
         await bridge.flipCameraForUser()
-        if activeSessionProvider == .qwenOmniRealtime && isRealtimeConnected {
-            await realtimeController.notifyCameraContextChanged()
+        if snapshot.isRunning || snapshot.phase == .paused {
+            await runtime.notifyCameraContextChanged()
         } else {
             await refreshIdleHardwareContext()
         }

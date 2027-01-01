@@ -170,6 +170,47 @@ extension CameraEngine {
         )
     }
 
+    /// Samples the latest live preview frame as a 16×16 grayscale luminance grid entirely OFF `@MainActor`
+    /// (`0ms` main-thread stall) for visual pose-change and settle detection during `wait_for_ready`.
+    public func capturePreviewGrayscale16x16() async -> [UInt8]? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let frame = latestFrameStore.snapshotWithMetadata(),
+              frame.cameraPosition == cameraPosition,
+              (now - frame.timestamp) <= Self.maxPreviewFrameAgeSeconds else {
+            return nil
+        }
+        let isFront = (cameraPosition == .front)
+        let physicalOrient = physicalOrientation
+        let engine = gradingEngine
+        let bufferBox = SendablePixelBufferBox(pixelBuffer: frame.pixelBuffer)
+
+        return await Task.detached(priority: .utility) {
+            autoreleasepool {
+                guard let cgImage = Self.renderOrientedPreviewCGImage(
+                    from: bufferBox.pixelBuffer,
+                    maxEdge: 64,
+                    isFrontCamera: isFront,
+                    physicalOrientation: physicalOrient,
+                    gradingEngine: engine
+                ) else { return nil }
+                let size = 16
+                var pixels = [UInt8](repeating: 0, count: size * size)
+                guard let ctx = CGContext(
+                    data: &pixels,
+                    width: size,
+                    height: size,
+                    bitsPerComponent: 8,
+                    bytesPerRow: size,
+                    space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                ) else { return nil }
+                ctx.interpolationQuality = .low
+                ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+                return pixels
+            }
+        }.value
+    }
+
     /// GPU-downscales the latest portrait `CVPixelBuffer` to `preset.maxEdge` (default `512px`),
     /// mirrors front-camera frames, rotates upright via `GradingEngine.orientPortraitFrameForAI`,
     /// optionally overlays the V2.4 golden subject-selection box (`annotatedSelection`) on the AI copy only,

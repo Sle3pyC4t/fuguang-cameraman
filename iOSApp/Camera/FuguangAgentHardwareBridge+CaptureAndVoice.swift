@@ -7,7 +7,7 @@ import Vision
 
 extension FuguangAgentHardwareBridge {
 
-    // MARK: - V5.0 Qwen-Omni Realtime Video Frame Pump
+    // MARK: - Camera Swap Warm-Up Helper
 
     /// Waits briefly (up to `maxWaitMs`, default `600ms`) after `switchCamera(to:)` for the new camera's
     /// ISP to emit its first fresh preview frame so immediate AI observation never fails `.previewFrameUnavailable`.
@@ -19,19 +19,6 @@ extension FuguangAgentHardwareBridge {
                 return
             }
             try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
-        }
-    }
-
-    /// Captures a fresh upright viewfinder frame sized for V5.1 Qwen-Omni Realtime `input_image_buffer.append`
-    /// in a single GPU pass (`maxEdge: 512`, `jpegQuality: 0.65`, typically `< 45 KB`).
-    public func captureRealtimeVideoFrameJPEG() async -> Data? {
-        let preset = ImageEncodingPreset(maxEdge: 512, jpegQuality: 0.65, detail: .low)
-        do {
-            let encoded = try await cameraEngine.captureCurrentPreviewForAI(preset: preset)
-            return encoded.jpegData.count <= 150_000 ? encoded.jpegData : nil
-        } catch {
-            FuguangLog.warning("Realtime video frame capture failed", error: error, category: .camera)
-            return nil
         }
     }
 
@@ -51,18 +38,17 @@ extension FuguangAgentHardwareBridge {
                 snapshot.phase = .speaking
                 snapshot.latestSubtitle = trimmed
             }
-            if !isRealtimeAudioManagedExternally {
-                let finished = await voiceDirector.speak(trimmed)
-                guard finished, generation == interruptGeneration, !Task.isCancelled else {
-                    return AgentSpeakResult(heardReply: nil, interrupted: true, timedOut: false)
-                }
+            let finished = await voiceDirector.speak(trimmed)
+            guard finished, generation == interruptGeneration, !Task.isCancelled else {
+                return AgentSpeakResult(heardReply: nil, interrupted: true, timedOut: false)
             }
         }
 
-        // Dual-trigger wait: parallel verbal readiness ("好了/可以了/开始") + scene-change-and-settle (1.2s), capped at 10s.
+        // Dual-trigger wait: parallel verbal readiness ("好了/可以了/开始") + 16×16 visual pose motion-and-settle (0.9s), default 5.5s.
         if waitForReady {
+            let requested = (maxWaitSeconds.isFinite && maxWaitSeconds > 0) ? maxWaitSeconds : 5.5
             return await runDualTriggerWaitForReady(
-                maxWaitSeconds: min(max(maxWaitSeconds.isFinite ? maxWaitSeconds : 8.0, 2.0), 10.0),
+                maxWaitSeconds: min(max(requested, 2.0), 8.0),
                 generation: generation
             )
         }
@@ -111,11 +97,9 @@ extension FuguangAgentHardwareBridge {
             }
         }
 
-        // 1. Optional pre-capture cue spoken right before the countdown.
-        //    When preSpeech is nil/empty AND countdownFrom == 0 (e.g. V5.0 Qwen Realtime counting natively),
-        //    skip voiceDirector TTS completely and fire physical shutter in 0ms!
+        // 1. Optional pre-capture cue spoken right before the countdown (skipped when nil/empty for 0ms candid shutter!).
         let trimmedPreSpeech = preSpeech?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmedPreSpeech.isEmpty && !isRealtimeAudioManagedExternally {
+        if !trimmedPreSpeech.isEmpty {
             let spoke = await voiceDirector.speak(trimmedPreSpeech)
             if !spoke || generation != interruptGeneration || Task.isCancelled {
                 throw CancellationError()
@@ -157,22 +141,13 @@ extension FuguangAgentHardwareBridge {
                     }
                 }
 
-                if isRealtimeAudioManagedExternally {
-                    try? await Task.sleep(nanoseconds: 850_000_000)
-                    guard generation == interruptGeneration, !Task.isCancelled else {
-                        activePulseTask?.cancel()
-                        throw CancellationError()
-                    }
-                } else {
-                    let spoke = await voiceDirector.speak("\(tick)")
-                    guard spoke, generation == interruptGeneration, !Task.isCancelled else {
-                        activePulseTask?.cancel()
-                        throw CancellationError()
-                    }
-
-                    if tick > 1 {
-                        try? await Task.sleep(nanoseconds: 180_000_000)
-                    }
+                let spoke = await voiceDirector.speak("\(tick)")
+                guard spoke, generation == interruptGeneration, !Task.isCancelled else {
+                    activePulseTask?.cancel()
+                    throw CancellationError()
+                }
+                if tick > 1 {
+                    try? await Task.sleep(nanoseconds: 180_000_000)
                 }
             }
 
@@ -203,14 +178,9 @@ extension FuguangAgentHardwareBridge {
         if desiredFormat != previousFormat {
             cameraEngine.setCaptureFormat(desiredFormat)
         }
-        var isShutterGateActive = true
-        onCaptureShutterGateChanged?(true)
         defer {
             if desiredFormat != previousFormat {
                 cameraEngine.setCaptureFormat(previousFormat)
-            }
-            if isShutterGateActive {
-                onCaptureShutterGateChanged?(false)
             }
         }
 
@@ -234,13 +204,9 @@ extension FuguangAgentHardwareBridge {
                 && activeStudioLightMode == .rearTorch && cameraEngine.cameraPosition == .back {
                 _ = await cameraEngine.setRearTorchLevel(savedTorchLevel)
             }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            isShutterGateActive = false
-            onCaptureShutterGateChanged?(false)
             throw error
         }
 
-        let captureFinishedAt = ProcessInfo.processInfo.systemUptime
         if savedTorchLevel > 0.01 && isStudioActive
             && activeStudioLightMode == .rearTorch && cameraEngine.cameraPosition == .back {
             _ = await cameraEngine.setRearTorchLevel(savedTorchLevel)
@@ -251,19 +217,11 @@ extension FuguangAgentHardwareBridge {
         await cacheSessionPhotoToTemp(winningPhoto)
 
         // 5. Render crisp 960px graded hero preview + 960px ungraded original (for 按住看原图)
-        //    + 1024px inspection JPEG for qwen3.8-max Vision Critic entirely off MainActor.
+        //    + 448px agentFast inspection JPEG for qwen3-vl-plus entirely off MainActor.
         let (inspectionJPEG, heroGradedJPEG, heroOriginalJPEG) = try await encodeInspectionAndHeroPreviews(for: winningPhoto)
 
         // Immediately release heavy 48MP RAW/HEIF bytes from CameraEngine after temp caching.
         cameraEngine.releaseRawDataForLastCapturedPhoto()
-
-        // Ensure uplink shutter gate covers at least 250ms past physical shutter release.
-        let elapsedSinceCapture = ProcessInfo.processInfo.systemUptime - captureFinishedAt
-        if elapsedSinceCapture < 0.25 {
-            try? await Task.sleep(nanoseconds: UInt64((0.25 - elapsedSinceCapture) * 1_000_000_000))
-        }
-        isShutterGateActive = false
-        onCaptureShutterGateChanged?(false)
 
         let shot = CapturedAgentShot(
             shotID: winningPhoto.id.uuidString,
@@ -292,8 +250,11 @@ extension FuguangAgentHardwareBridge {
 
         let baselineLuma = Double(cameraEngine.telemetry.meanLuma)
         let baselineAttitude = motionTracker.currentAttitudeSnapshot()
+        let baselinePixels = await cameraEngine.capturePreviewGrayscale16x16()
         let startedAt = ProcessInfo.processInfo.systemUptime
 
+        // Drain any concurrent TTS and pause StreamingPCMPlayer's AVAudioEngine BEFORE opening mic (`P0-CAM-2`).
+        await voiceDirector.prepareForMicrophoneCapture()
         // Acoustic guard before opening low-power verbal readiness mic.
         try? await Task.sleep(nanoseconds: 350_000_000)
         guard generation == interruptGeneration, !Task.isCancelled else {
@@ -322,13 +283,14 @@ extension FuguangAgentHardwareBridge {
         var lastSceneChangeAt = startedAt
         var lastLuma = baselineLuma
         var lastAttitude = baselineAttitude
+        var lastPixels = baselinePixels
 
         var triggerReason = "timeout"
         var heardReply: String?
         var wasInterrupted = false
 
         while true {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             let now = ProcessInfo.processInfo.systemUptime
 
             if generation != interruptGeneration || Task.isCancelled {
@@ -358,7 +320,21 @@ extension FuguangAgentHardwareBridge {
                 }
             }
 
-            // B. Scene brightness / motion change followed by >= 1.2s continuous settle.
+            // B. Off-main 16×16 pixel-diff visual pose movement (>0.045) + steady hold (<0.025 for 0.9s),
+            //    working seamlessly on desk-propped phones with 0ms main-thread GPU readback stall!
+            let curPixels = await cameraEngine.capturePreviewGrayscale16x16()
+            var pixelStepDiff = 0.0
+            var pixelBaseDiff = 0.0
+            if let cur = curPixels {
+                if let prev = lastPixels {
+                    pixelStepDiff = Self.meanAbsPixelDiff(prev, cur)
+                }
+                if let base = baselinePixels {
+                    pixelBaseDiff = Self.meanAbsPixelDiff(base, cur)
+                }
+                lastPixels = cur
+            }
+
             let curLuma = Double(cameraEngine.telemetry.meanLuma)
             let curAttitude = motionTracker.currentAttitudeSnapshot()
             let lumaDeltaFromBase = abs(curLuma - baselineLuma)
@@ -379,16 +355,16 @@ extension FuguangAgentHardwareBridge {
                 )
             }
 
-            if lumaDeltaFromBase >= 0.09 || attitudeDeltaFromBase >= 12.0 {
+            if pixelStepDiff > 0.045 || pixelBaseDiff > 0.055 || lumaDeltaFromBase >= 0.09 || attitudeDeltaFromBase >= 12.0 {
                 sceneChanged = true
             }
-            if lumaStep >= 0.03 || attitudeStep >= 2.5 {
+            if pixelStepDiff >= 0.025 || lumaStep >= 0.03 || attitudeStep >= 2.5 {
                 lastSceneChangeAt = now
             }
             lastLuma = curLuma
             lastAttitude = curAttitude
 
-            if sceneChanged && (now - lastSceneChangeAt) >= 1.2 {
+            if sceneChanged && (now - lastSceneChangeAt) >= 0.9 {
                 triggerReason = "scene_changed_and_settled"
                 break
             }
@@ -404,7 +380,7 @@ extension FuguangAgentHardwareBridge {
             micActive = false
         }
 
-        let freshFrame = try? await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+        let freshFrame = try? await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
         return AgentSpeakResult(
             heardReply: heardReply,
             interrupted: wasInterrupted,
@@ -449,10 +425,10 @@ extension FuguangAgentHardwareBridge {
                 let heroGraded: Data?
 
                 if let cgImage = targetGradedCG {
-                    inspection = try ImageEncoder.encode(cgImage: cgImage, preset: .darkroom)
+                    inspection = try ImageEncoder.encode(cgImage: cgImage, preset: .agentFast)
                     heroGraded = (try? ImageEncoder.encode(cgImage: cgImage, maxEdge: 960, jpegQuality: 0.78))?.jpegData
                 } else if !rawBytes.isEmpty {
-                    inspection = try ImageEncoder.encode(imageData: rawBytes, preset: .darkroom)
+                    inspection = try ImageEncoder.encode(imageData: rawBytes, preset: .agentFast)
                     heroGraded = (try? ImageEncoder.encode(imageData: rawBytes, maxEdge: 960, jpegQuality: 0.78))?.jpegData
                 } else {
                     throw CameraEngineError.previewFrameUnavailable
@@ -570,5 +546,16 @@ extension FuguangAgentHardwareBridge {
             }
         }
         return energy / Double((size - 2) * (size - 2) * 1000)
+    }
+
+    /// Computes normalized `[0, 1]` mean absolute luminance difference between two 16×16 grayscale frames.
+    private nonisolated static func meanAbsPixelDiff(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        let count = min(a.count, b.count)
+        guard count > 0 else { return 0.0 }
+        var sum = 0
+        for i in 0..<count {
+            sum += abs(Int(a[i]) - Int(b[i]))
+        }
+        return Double(sum) / Double(count * 255)
     }
 }

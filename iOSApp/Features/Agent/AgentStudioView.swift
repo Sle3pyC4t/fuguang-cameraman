@@ -106,6 +106,35 @@ public struct AgentStudioView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
 
+                        // Compact bottom-docked Listening / Ready pill (keeps center face framing 100% unobstructed!)
+                        if viewModel.isListeningForBargeIn || snap.phase == .listening {
+                            StudioVoiceListeningLeaf(
+                                voiceDirector: viewModel.voiceDirector,
+                                accent: opticalJade
+                            )
+                            .allowsHitTesting(false)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if snap.phase == .waitingForUser {
+                            Button {
+                                Task { await viewModel.sendQuickUtterance("好了，继续") }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "hand.thumbsup.circle.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(FuguangColor.brassGold)
+                                    Text("好了，拍吧")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(FuguangColor.ivoryShutter)
+                                }
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 44)
+                                .fuguangGlassCapsule(accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(FuguangTactileButtonStyle())
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
                         bottomStudioConsole(snapshot: snap)
                     }
                     .padding(.horizontal, 12)
@@ -172,7 +201,7 @@ public struct AgentStudioView: View {
         }
     }
 
-    // MARK: - Center Stage (Countdown / Human-Stand Arrow / Ready Prompt)
+    // MARK: - Center Stage (Countdown / Human-Stand Arrow Only — Center Face Area Unobstructed)
 
     @ViewBuilder
     private func centerStageLayer(snapshot: AgentSessionSnapshot) -> some View {
@@ -187,37 +216,6 @@ public struct AgentStudioView: View {
         } else if snapshot.shouldShowHumanMoveArrow, let dir = snapshot.humanMoveDirection {
             humanMoveArrowOverlay(direction: dir, hint: snapshot.humanMoveHint)
                 .allowsHitTesting(false)
-        } else if snapshot.phase == .waitingForUser {
-            Button {
-                Task { await viewModel.sendQuickUtterance("好了，继续") }
-            } label: {
-                VStack(spacing: 8) {
-                    Image(systemName: "hand.thumbsup.circle.fill")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(FuguangColor.brassGold)
-                    Text("准备好说「好了」或点这里")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(FuguangColor.ivoryShutter)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .fuguangGlassCard(cornerRadius: 18, accent: FuguangColor.brassGold, strokeWidth: FuguangMetric.hairline)
-            }
-            .buttonStyle(FuguangTactileButtonStyle())
-        } else if viewModel.isListeningForBargeIn || (!viewModel.isUsingQwenRealtime && snapshot.phase == .listening) {
-            VStack(spacing: 8) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(opticalJade)
-                    .fuguangGlassCircle(size: 64, accent: opticalJade, strokeWidth: FuguangMetric.activeStroke)
-                Text("正在听你说…")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(FuguangColor.ivoryShutter)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .fuguangGlassCapsule()
-            }
-            .allowsHitTesting(false)
         }
     }
 

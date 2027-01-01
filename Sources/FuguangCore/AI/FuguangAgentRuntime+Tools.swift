@@ -56,8 +56,9 @@ extension FuguangAgentRuntime {
         snapshot.actuatorMode = actuator
         await publishSnapshot()
 
-        let part = makeImagePart(jpeg, preset: highRes ? .darkroom : .viewfinder, detailOverride: highRes ? .high : .low)
+        let (part, kb) = makeAgentFastImagePart(jpeg)
         let label = highRes ? "高清观察" : "实时画面"
+        FuguangLog.info("Agent observe_scene encoded \(kb)KB frame", category: .agent)
         return ToolOutcome(
             json: compactJSON([
                 "ok": true, "high_res": .bool(highRes), "zoom_factor": .number(telemetry.zoomFactor),
@@ -80,7 +81,7 @@ extension FuguangAgentRuntime {
             return ToolOutcome(json: compactJSON(["ok": false, "error": "固定自拍模式手机静止，不可扫视房间，请用 observe_scene 看当前光线。"]))
         }
 
-        let speech = nonEmptySanitized(args["while_acting_speech"]?.stringValue)
+        let speech = nonEmptyTrimmed(args["while_acting_speech"]?.stringValue)
         snapshot.phase = .scanning
         if let speech { snapshot.latestSubtitle = speech }
         await publishSnapshot()
@@ -93,7 +94,8 @@ extension FuguangAgentRuntime {
         var meta: [AgentJSONValue] = []
         for (i, frame) in frames.prefix(5).enumerated() {
             parts.append(.text("[来自 tool_call \(callID) · scan_environment · 第\(i + 1)帧 yaw \(String(format: "%.0f°", frame.yawDegrees)) \(frame.note)]"))
-            parts.append(makeImagePart(frame.jpegData, preset: .viewfinder, detailOverride: .low))
+            let (part, _) = makeAgentFastImagePart(frame.jpegData)
+            parts.append(part)
             meta.append(.object(["yaw_deg": .number(frame.yawDegrees), "note": .string(frame.note)]))
         }
         return ToolOutcome(
@@ -112,7 +114,7 @@ extension FuguangAgentRuntime {
 
         let yaw = min(max(args["yaw_delta_deg"]?.doubleValue ?? 0.0, -180.0), 180.0)
         let pitch = min(max(args["pitch_delta_deg"]?.doubleValue ?? 0.0, -45.0), 45.0)
-        let speech = nonEmptySanitized(args["while_acting_speech"]?.stringValue)
+        let speech = nonEmptyTrimmed(args["while_acting_speech"]?.stringValue)
 
         snapshot.phase = .movingCamera
         if ctx.role == .handheldPhotographer && !ctx.actuator.isGimbalConnected {
@@ -141,7 +143,7 @@ extension FuguangAgentRuntime {
         await refreshContextIntoSnapshot()
         await publishSnapshot()
 
-        let part = makeImagePart(result.jpegData, preset: .viewfinder, detailOverride: .low)
+        let (part, _) = makeAgentFastImagePart(result.jpegData)
         return ToolOutcome(
             json: compactJSON([
                 "ok": true, "moved_by_gimbal": .bool(result.movedByGimbal),
@@ -186,6 +188,10 @@ extension FuguangAgentRuntime {
             trackingEnabled: trackingEnabled, framingMode: framingMode
         )
         await refreshContextIntoSnapshot()
+        if let lookSummary = Self.formatLookSummary(zoom: clampedZoom, evBias: clampedEV, lutID: validLUT) {
+            snapshot.activeLookLabel = lookSummary
+            snapshot.activeToolToast = "✨ 已调好：\(lookSummary)"
+        }
         await publishSnapshot()
 
         return ToolOutcome(json: compactJSON([
@@ -205,10 +211,18 @@ extension FuguangAgentRuntime {
         let effectiveMode: StudioLightMode = (requestedMode == .rearTorch && !ctx.isRearCamera) ? .screenRing : requestedMode
         let intensity = effectiveMode == .off ? 0.0 : min(max(args["intensity"]?.doubleValue ?? 0.65, 0.1), 1.0)
 
+        let previousLightMode = snapshot.studioLightMode
         let note = try await bridge.controlStudioLight(mode: effectiveMode, warmth: warmth, intensity: intensity)
         snapshot.studioLightMode = effectiveMode
         snapshot.studioLightWarmth = warmth
         snapshot.studioLightIntensity = intensity
+        if effectiveMode == .off {
+            if previousLightMode != .off {
+                snapshot.activeToolToast = "已关闭柔光补光"
+            }
+        } else {
+            snapshot.activeToolToast = effectiveMode == .screenRing ? "💡 已开启柔和暖补光" : "💡 已开启微光眼神灯"
+        }
         await publishSnapshot()
 
         return ToolOutcome(json: compactJSON([
@@ -242,28 +256,33 @@ extension FuguangAgentRuntime {
     }
 
     private func runSpeakAndDirect(callID: String, args: AgentJSONValue, generation gen: UInt64) async throws -> ToolOutcome {
-        let speech = AgentPromptBuilder.sanitizeSpokenCopy(args["speech"]?.stringValue ?? "")
+        let speech = (args["speech"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let expectReply = args["expect_reply"]?.boolValue ?? false
         let waitForReady = args["wait_for_ready"]?.boolValue ?? false
-        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 8.0, 3.0), 10.0)
+        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 5.5, 3.0), 10.0)
 
         snapshot.latestSubtitle = speech
-        snapshot.phase = waitForReady ? .waitingForUser : .speaking
+        snapshot.phase = .speaking
         await publishSnapshot()
 
         let result = try await bridge.speakAndDirect(
             speech: speech, expectReply: expectReply, waitForReady: waitForReady, maxWaitSeconds: maxWait
         )
-        if let heard = result.heardReply { snapshot.latestHeardText = heard }
+        if let heard = result.heardReply {
+            snapshot.latestHeardText = heard
+            FuguangLog.info("Agent heard(len=\(heard.count)): \"\(String(heard.prefix(24)))\"", category: .agent)
+        }
         if isActive(gen) { await publishSnapshot() }
 
         var visualParts: [DeepSeekContentPart] = []
         var visualSummary: String?
         if let frame = result.latestFrameJPEG, !frame.isEmpty {
             let reason = result.triggerReason ?? "ready"
+            let (part, kb) = makeAgentFastImagePart(frame)
+            FuguangLog.info("Agent wait_for_ready(\(reason)) attached \(kb)KB frame", category: .agent)
             visualParts = [
                 .text("[来自 tool_call \(callID) · speak_and_direct(wait_for_ready) · 触发：\(reason)]"),
-                makeImagePart(frame, preset: .viewfinder, detailOverride: .low)
+                part
             ]
             visualSummary = "等待就绪后画面（\(reason)）"
         }
@@ -288,7 +307,7 @@ extension FuguangAgentRuntime {
             ]))
         }
 
-        let preSpeech = nonEmptySanitized(args["pre_speech"]?.stringValue)
+        let preSpeech = nonEmptyTrimmed(args["pre_speech"]?.stringValue)
         let countdown = min(max(args["countdown_from"]?.intValue ?? 0, 0), 5)
         let style = decodeTolerantEnum(AgentCaptureStyle.self, from: args["style"], default: .candidMotion)
         let saveRAW = style.isMultiFrameBurst ? false : (args["save_raw"]?.boolValue ?? false)
@@ -325,9 +344,11 @@ extension FuguangAgentRuntime {
 
         var parts: [DeepSeekContentPart] = []
         if !outcome.inspectionJPEG.isEmpty {
+            let (part, kb) = makeAgentFastImagePart(outcome.inspectionJPEG)
+            FuguangLog.info("Agent capture_shot \(shot.shotID) encoded \(kb)KB inspection frame", category: .agent)
             parts = [
-                .text("[来自 tool_call \(callID) · capture_shot · shot_id=\(shot.shotID) · 请严格审片并调用 mark_shot_verdict]"),
-                makeImagePart(outcome.inspectionJPEG, preset: .darkroom, detailOverride: .high)
+                .text("[来自 tool_call \(callID) · capture_shot · shot_id=\(shot.shotID) · 请严格诚实审片并调用 mark_shot_verdict]"),
+                part
             ]
         }
 
@@ -355,8 +376,13 @@ extension FuguangAgentRuntime {
         }
 
         var passed = args["passed"]?.boolValue ?? false
-        let critique = AgentPromptBuilder.sanitizeSpokenCopy(args["critique"]?.stringValue ?? "")
-        let spokenFeedback = AgentPromptBuilder.sanitizeSpokenCopy(args["spoken_feedback"]?.stringValue ?? "")
+        let critique = (args["critique"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let spokenFeedback = (args["spoken_feedback"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawScore = args["score"]?.intValue.map { min(max($0, 1), 10) }
+        let issues = (args["issues"]?.arrayValue ?? [])
+            .compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .prefix(3)
         let reqPlanID = args["plan_shot_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         let planID = (reqPlanID?.isEmpty == false ? reqPlanID : nil) ?? snapshot.capturedShots[idx].planShotID
 
@@ -366,7 +392,16 @@ extension FuguangAgentRuntime {
             cappedToBest = true
         }
 
-        snapshot.capturedShots[idx] = snapshot.capturedShots[idx].withVerdict(passed: passed, reason: critique)
+        if rawScore != nil || !issues.isEmpty {
+            snapshot.capturedShots[idx] = snapshot.capturedShots[idx].withCriticEvaluation(
+                passed: passed,
+                reason: critique,
+                score: rawScore.map { $0 * 10 },
+                issues: Array(issues)
+            )
+        } else {
+            snapshot.capturedShots[idx] = snapshot.capturedShots[idx].withVerdict(passed: passed, reason: critique)
+        }
         if let plan = snapshot.shootPlan {
             snapshot.shootPlan = plan.applyingVerdict(planShotID: planID, shotID: shotID, passed: passed, critique: critique)
         }
@@ -393,7 +428,7 @@ extension FuguangAgentRuntime {
     }
 
     private func runFinishShoot(args: AgentJSONValue, generation gen: UInt64) async -> ToolOutcome {
-        let summary = nonEmptySanitized(args["summary_speech"]?.stringValue)
+        let summary = nonEmptyTrimmed(args["summary_speech"]?.stringValue)
             ?? "收工！这组片子稳稳出片，挑了几张最绝的给你！"
         let validIDs = Set(snapshot.capturedShots.map(\.shotID))
         var curated = (args["top_shot_ids"]?.arrayValue ?? [])
@@ -431,11 +466,138 @@ extension FuguangAgentRuntime {
         )
     }
 
+    // MARK: - V6.0 Commercial Lifecycle Controls (Instant Shutter, Saved Sync & Lens Flip)
+
+    /// Deterministic 1-tap instant capture triggered by the sculpted center shutter orb (`V6.0`):
+    /// captures immediately (bypassing plan `maxAttempts`) and feeds the compact ~25KB photo back to the Agent.
+    public func triggerUserInstantCapture() async {
+        guard !isCapturingShutter, !isHandlingInstantCapture else { return }
+        if messages.isEmpty {
+            await startSession(initialGoal: nil, preserveSessionState: false)
+            return
+        }
+        isHandlingInstantCapture = true
+        defer { isHandlingInstantCapture = false }
+
+        let captureGen = await cancelActiveRun(interruptHardware: true)
+        guard generationID == captureGen else { return }
+        sealOrphanToolCalls(status: "user_instant_capture")
+        isPaused = false
+
+        let resolvedPlanID = snapshot.shootPlan?.activeShot?.id
+        snapshot.activeCountdown = nil
+        snapshot.phase = .capturing
+        await publishSnapshot()
+
+        isCapturingShutter = true
+        let outcome: AgentCaptureOutcome
+        do {
+            outcome = try await bridge.captureShot(
+                planShotID: resolvedPlanID,
+                preSpeech: nil,
+                countdownFrom: 0,
+                style: .candidMotion,
+                saveRAW: false
+            )
+        } catch {
+            isCapturingShutter = false
+            isPaused = true
+            snapshot.phase = .paused
+            snapshot.latestSubtitle = "刚才没拍上，点继续再试一次"
+            await publishSnapshot()
+            FuguangLog.warning("User instant capture failed", error: error, category: .agent)
+            return
+        }
+        isCapturingShutter = false
+        guard !isPaused, generationID == captureGen else { return }
+
+        let shot = outcome.shot
+        lastCapturedShotID = shot.shotID
+        snapshot.capturedShots.append(shot)
+        if let plan = snapshot.shootPlan {
+            snapshot.shootPlan = plan.recordingCapture(shotID: shot.shotID, planShotID: shot.planShotID ?? resolvedPlanID)
+        }
+        snapshot.latestSubtitle = "咔嚓！正在审片…"
+        snapshot.phase = .thinking
+        await publishSnapshot()
+        await bridge.playImmediatePostShutterComfort()
+
+        guard !isPaused, generationID == captureGen else { return }
+        var parts: [DeepSeekContentPart] = []
+        if !outcome.inspectionJPEG.isEmpty {
+            let (part, kb) = makeAgentFastImagePart(outcome.inspectionJPEG)
+            FuguangLog.info("User instant capture \(shot.shotID) encoded \(kb)KB for Agent review", category: .agent)
+            parts = [
+                .text("[用户手动点快门已抓拍 · shot_id=\(shot.shotID) · 请严格诚实审片并立即调用 mark_shot_verdict 再带拍下一张升级画面！]"),
+                part
+            ]
+        }
+        await appendBatchedVisualObservation(parts: parts, summaries: ["用户手动快门成片 \(shot.shotID)"])
+        guard !isPaused, generationID == captureGen else { return }
+        nextStepNeedsThinking = true
+        launchLoop()
+    }
+
+    /// Syncs persisted Apple Photos `phAssetLocalID`s and edited Quick Film Look recipes back into the runtime snapshot.
+    public func markShotsSaved(
+        savedIDs: [String: String],
+        updatedRecipes: [String: ColorRecipe] = [:]
+    ) async {
+        var didChange = false
+        for idx in snapshot.capturedShots.indices {
+            let sid = snapshot.capturedShots[idx].shotID
+            if let assetID = savedIDs[sid], !assetID.isEmpty {
+                snapshot.capturedShots[idx].phAssetLocalID = assetID
+                didChange = true
+            }
+            if let recipe = updatedRecipes[sid] {
+                snapshot.capturedShots[idx].recipe = recipe
+                didChange = true
+            }
+        }
+        if didChange {
+            await publishSnapshot()
+        }
+    }
+
+    /// Refreshes lens/hardware context after the user flips front/rear camera mid-session and feeds a fresh ~25KB frame.
+    public func notifyCameraContextChanged() async {
+        await refreshContextIntoSnapshot()
+        await publishSnapshot()
+        guard !messages.isEmpty, !isPaused, !isCapturingShutter else { return }
+
+        let startGen = generationID
+        let ctx = await bridge.currentShootingContext()
+        let (_, capabilities) = await bridge.currentTelemetryAndCapabilities()
+        let stops = capabilities.availableZoomFactors.map { z in
+            abs(z - z.rounded()) < 0.05 ? "\(Int(z.rounded()))x" : String(format: "%.1fx", z)
+        }.joined(separator: "/")
+        let lensDesc = ctx.isRearCamera ? "后置主摄" : "前置镜头"
+
+        var parts: [DeepSeekContentPart] = []
+        if let obs = try? await bridge.observeScene(highRes: false), !obs.jpegData.isEmpty {
+            let (part, kb) = makeAgentFastImagePart(obs.jpegData)
+            FuguangLog.info("Camera flipped to \(lensDesc) (stops: \(stops), frame: \(kb)KB)", category: .agent)
+            parts = [part]
+        }
+
+        guard !messages.isEmpty, !isPaused, !isCapturingShutter, generationID == startGen else { return }
+        let flipGen = await cancelActiveRun(interruptHardware: true)
+        guard !isPaused, generationID == flipGen else { return }
+        sealOrphanToolCalls(status: "camera_context_changed")
+        await appendBatchedVisualObservation(
+            parts: parts,
+            summaries: ["切换为\(lensDesc)（可用变焦：\(stops)）"]
+        )
+        nextStepNeedsThinking = false
+        launchLoop()
+    }
+
     // MARK: - Helpers
 
-    private func nonEmptySanitized(_ raw: String?) -> String? {
+    private func nonEmptyTrimmed(_ raw: String?) -> String? {
         guard let raw else { return nil }
-        let clean = AgentPromptBuilder.sanitizeSpokenCopy(raw)
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? nil : clean
     }
 
@@ -447,11 +609,39 @@ extension FuguangAgentRuntime {
         return decoded
     }
 
-    private func makeImagePart(_ rawData: Data, preset: ImageEncodingPreset, detailOverride: ImageDetailLevel) -> DeepSeekContentPart {
-        if let encoded = try? ImageEncoder.encodeOrPassthroughJPEG(imageData: rawData, preset: preset) {
-            return .imageURL(DeepSeekImageURL(url: encoded.dataURI, detail: detailOverride))
+    /// Passthrough already-compact bridge JPEGs (`<= 45KB`) to avoid double-encoding; compresses larger frames to `448px/0.55`.
+    internal func makeAgentFastImagePart(_ rawData: Data) -> (part: DeepSeekContentPart, sizeKB: Int) {
+        if rawData.count <= 45_000,
+           let passthrough = try? ImageEncoder.encodeOrPassthroughJPEG(imageData: rawData, preset: .agentFast) {
+            return (.imageURL(DeepSeekImageURL(url: passthrough.dataURI, detail: .low)), max(1, passthrough.jpegData.count / 1024))
         }
-        return .imageURL(DeepSeekImageURL(url: "data:image/jpeg;base64,\(rawData.base64EncodedString())", detail: detailOverride))
+        if let fast = try? ImageEncoder.encode(imageData: rawData, preset: .agentFast) {
+            return (.imageURL(DeepSeekImageURL(url: fast.dataURI, detail: .low)), max(1, fast.jpegData.count / 1024))
+        }
+        return (.imageURL(DeepSeekImageURL(url: "data:image/jpeg;base64,\(rawData.base64EncodedString())", detail: .low)), max(1, rawData.count / 1024))
+    }
+
+    internal static func formatLookSummary(zoom: Double?, evBias: Double?, lutID: String?) -> String? {
+        var parts: [String] = []
+        if let zoom, abs(zoom - 1.0) >= 0.15 {
+            let zLabel = abs(zoom - zoom.rounded()) < 0.05 ? "\(Int(zoom.rounded()))×" : String(format: "%.1f×", zoom)
+            parts.append("\(zLabel) 人像")
+        }
+        if let lutID, !lutID.isEmpty {
+            let lutName: String? = switch lutID {
+            case "kodak_portra_400": "柯达暖调"
+            case "fuji_classic_chrome": "富士经典"
+            case "ricoh_positive": "理光街拍"
+            case "cinestill_800t": "电影霓虹"
+            case "leica_monochrom": "高级黑白"
+            default: lutID.hasPrefix("dna_") ? "专属胶片" : nil
+            }
+            if let lutName { parts.append(lutName) }
+        }
+        if let evBias, abs(evBias) >= 0.15 {
+            parts.append(evBias < 0 ? String(format: "柔压高光 %.1f", evBias) : String(format: "提亮 +%.1f", evBias))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     internal static func derivedHumanDirection(yawDeltaDeg: Double, pitchDeltaDeg: Double) -> FramingDirection? {

@@ -89,22 +89,22 @@ extension AgentStudioView {
             Spacer(minLength: 4)
 
             // 4. Right Controls: unified 36pt obsidian circles inside 44×44 HIG targets
-            if isActiveOrPaused && viewModel.isUsingQwenRealtime && snapshot.isRunning {
+            if isActiveOrPaused && snapshot.isRunning {
                 Button {
-                    viewModel.toggleMicMute()
+                    viewModel.triggerBargeInVoice()
                 } label: {
-                    Image(systemName: viewModel.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                    Image(systemName: viewModel.isListeningForBargeIn ? "waveform" : "mic.fill")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(viewModel.isMicMuted ? FuguangColor.opticalCrimson : opticalJade)
+                        .foregroundStyle(viewModel.isListeningForBargeIn ? opticalJade : FuguangColor.ivoryShutter)
                         .fuguangGlassCircle(
                             size: FuguangMetric.controlBarHeight,
-                            accent: viewModel.isMicMuted ? FuguangColor.opticalCrimson : nil
+                            accent: viewModel.isListeningForBargeIn ? opticalJade : nil
                         )
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(FuguangTactileButtonStyle())
-                .accessibilityLabel(viewModel.isMicMuted ? "取消静音麦克风" : "静音麦克风")
+                .accessibilityLabel("开口插话指挥摄影师")
             }
 
             // Flip Lens Button (`36pt` visual inside `44pt` target)
@@ -386,8 +386,7 @@ extension AgentStudioView {
     private func leicaThreeColumnActiveDeck(snapshot: AgentSessionSnapshot, shutterDiameter: CGFloat) -> some View {
         let orbMode: FuguangSculptedShutterOrb.Mode = {
             if snapshot.phase == .paused {
-                let isDropped = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected
-                return isDropped ? .reconnect : .resume
+                return .resume
             }
             return .capture(isBusy: snapshot.phase == .capturing)
         }()
@@ -489,40 +488,27 @@ extension AgentStudioView {
     // MARK: - Minimalist Quiet Status Header (5pt Breathing Dot / 5-Bar Meter + Tracked Label)
 
     private func minimalStatusHeader(snapshot: AgentSessionSnapshot) -> some View {
-        let isDisconnected = viewModel.isUsingQwenRealtime && !viewModel.isRealtimeConnected && snapshot.phase == .paused
         let isBusy = snapshot.phase == .thinking || snapshot.phase == .scanning || snapshot.phase == .movingCamera || snapshot.phase == .capturing
         let isListen = viewModel.isListeningForBargeIn || snapshot.phase == .listening
 
         let tint: Color = {
-            if isDisconnected || snapshot.phase.isError { return FuguangColor.opticalCrimson }
-            if isListen { return viewModel.isMicMuted ? FuguangColor.opticalAmber : opticalJade }
+            if snapshot.phase.isError { return FuguangColor.opticalCrimson }
+            if isListen { return opticalJade }
             if snapshot.phase == .waitingForUser { return cyan }
             return FuguangColor.brassGold
         }()
 
         let labelText: String = {
-            if isDisconnected { return "连接已断开" }
-            if viewModel.isUsingQwenRealtime {
-                switch snapshot.phase {
-                case .thinking:
-                    return snapshot.latestSubtitle.contains("连接") ? "正在连接…" : "正在构思下一张…"
-                case .scanning:
-                    return "正在看光线构图…"
-                case .movingCamera:
-                    return "正在调镜头和胶片…"
-                case .capturing:
-                    return "抓拍中"
-                case .speaking:
-                    return "扶光指导中"
-                case .listening:
-                    return viewModel.isMicMuted ? "麦已静音 · 点快门直接拍" : "随时开口，或点快门拍一张"
-                case .paused:
-                    return "已暂停"
-                default:
-                    return snapshot.phase.displayLabel
-                }
+            if isListen { return "在听你说…" }
+            switch snapshot.phase {
+            case .thinking: return "正在看画面构思…"
+            case .scanning: return "正在观察光线环境…"
+            case .movingCamera: return "正在调镜头和胶片…"
+            case .capturing: return "抓拍中"
+            case .speaking: return "扶光指导中 · 点字幕可插话"
+            case .paused: return "已暂停"
+            default: return snapshot.phase.displayLabel
             }
-            return isListen ? "在听你说" : snapshot.phase.displayLabel
         }()
 
         return HStack(spacing: 6) {
@@ -530,8 +516,8 @@ extension AgentStudioView {
                 ProgressView()
                     .scaleEffect(0.60)
                     .tint(tint)
-            } else if viewModel.isUsingQwenRealtime && isListen && viewModel.isRealtimeConnected && !viewModel.isMicMuted {
-                RealtimeMicLevelLeaf(realtimeAudio: viewModel.realtimeAudio, tint: tint)
+            } else if isListen {
+                SpeechMicLevelLeaf(speechRecognizer: viewModel.voiceDirector.speechRecognizer, tint: tint)
             } else {
                 Circle()
                     .fill(tint)
