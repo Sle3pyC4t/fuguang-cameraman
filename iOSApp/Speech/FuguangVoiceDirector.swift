@@ -96,25 +96,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Studio Audio Session
+    // MARK: - Studio Audio Session (True Half-Duplex: .playback for TTS, .playAndRecord ONLY for STT)
 
     public func activateStudioAudioSession() {
-        #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(
-                .playAndRecord,
-                mode: .default,
-                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
-            )
-            try session.setActive(true)
-            enforceSpeakerRouteIfNoHeadset()
-            let rt = StreamingPCMPlayer.currentAudioRouteTelemetry()
-            FuguangLog.info("AVAudioSession active: cat=\(session.category.rawValue), mode=\(session.mode.rawValue), out=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol))", category: .voice)
-        } catch {
-            FuguangLog.warning("Studio audio session activation failed", error: error, category: .voice)
-        }
-        #endif
+        activatePlaybackAudioSession(logSession: true)
         isStudioSessionActive = true
         needsSessionReactivation = false
         speechRecognizer.isStudioAudioSessionManaged = true
@@ -123,7 +108,38 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         registerRemotePauseCommand()
     }
 
-    /// Stops speech/listening, removes AirPods remote handlers, deactivates audio session, and restores micro-sounds.
+    /// Engages iPhone's full dual-speaker stereo media amplifier (`.playback` + `.spokenAudio`) for loud TTS.
+    private func activatePlaybackAudioSession(logSession: Bool = false) {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio, options: [])
+            try session.setActive(true)
+            if logSession {
+                let rt = StreamingPCMPlayer.currentAudioRouteTelemetry()
+                FuguangLog.info("AVAudioSession active: cat=\(rt.cat), mode=\(session.mode.rawValue), out=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol))", category: .voice)
+            }
+        } catch {
+            FuguangLog.warning("Playback audio session activation failed", error: error, category: .voice)
+        }
+        #endif
+        pcmPlayer.syncOutputVolumeForCurrentRoute()
+    }
+
+    /// Switches `AVAudioSession` into `.playAndRecord` ONLY while `SpeechCommandRecognizer` is capturing mic input.
+    private func activateRecordingAudioSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setActive(true)
+            enforceSpeakerRouteIfNoHeadset()
+        } catch {
+            FuguangLog.warning("Recording audio session activation failed", error: error, category: .voice)
+        }
+        #endif
+    }
+
     public func deactivateStudioAudioSession() {
         interrupt()
         pcmPlayer.stop()
@@ -132,7 +148,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.overrideOutputAudioPort(.none)
+            if session.category == .playAndRecord { try session.overrideOutputAudioPort(.none) }
             try session.setActive(false, options: .notifyOthersOnDeactivation)
         } catch {
             FuguangLog.warning("Studio audio session deactivation failed", error: error, category: .voice)
@@ -151,13 +167,13 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         guard isStudioSessionActive else { return }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        if needsSessionReactivation || session.category != .playAndRecord {
-            activateStudioAudioSession()
+        if needsSessionReactivation || session.category != .playback {
+            activatePlaybackAudioSession()
+            needsSessionReactivation = false
         } else {
             do { try session.setActive(true) } catch {
                 FuguangLog.warning("Studio audio session re-activation failed", error: error, category: .voice)
             }
-            enforceSpeakerRouteIfNoHeadset()
         }
         #endif
         FuguangSoundEngine.shared.setSuppressedForSpeech(true)
@@ -176,7 +192,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     private func enforceSpeakerRouteIfNoHeadset() {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        guard !isPersonalHeadsetRouted(),
+        guard session.category == .playAndRecord, !isPersonalHeadsetRouted(),
               !session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) else { return }
         do { try session.overrideOutputAudioPort(.speaker) } catch {
             FuguangLog.warning("Speaker output route override failed", error: error, category: .voice)
@@ -340,7 +356,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
                     let m = self.pcmPlayer.lastPlaybackMetrics()
                     let rt = StreamingPCMPlayer.currentAudioRouteTelemetry()
                     let snippet = String(text.prefix(45))
-                    FuguangLog.info("QwenTTS played (\(text.count)c, pcm=\(pcmMs)ms, ttfb=\(firstChunkMs ?? totalMs)ms, total=\(totalMs)ms, route=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol)), gain=\(String(format: "%.2f", m.gain))x, rms=\(String(format: "%.3f", m.peakRMS)), max=\(String(format: "%.3f", m.maxAbs))) \"\(snippet)\"", category: .voice)
+                    FuguangLog.info("QwenTTS played (\(text.count)c, pcm=\(pcmMs)ms, ttfb=\(firstChunkMs ?? totalMs)ms, total=\(totalMs)ms, cat=\(rt.cat), route=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol)), gain=\(String(format: "%.2f", m.gain))x, rms=\(String(format: "%.3f", m.peakRMS)), max=\(String(format: "%.3f", m.maxAbs))) \"\(snippet)\"", category: .voice)
                     return .completed
                 }
                 return .interrupted
@@ -422,8 +438,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     // MARK: - Listen (VAD + 350ms Guard + Tail-Echo Filter)
 
-    /// Drains any concurrent narration and pauses `StreamingPCMPlayer`'s `AVAudioEngine` before
-    /// `SpeechCommandRecognizer` starts its microphone `AVAudioEngine` (prevents dual-engine HFP conflicts).
+    /// Drains narration, pauses `StreamingPCMPlayer`, and switches `AVAudioSession` into `.playAndRecord`
+    /// right before `SpeechCommandRecognizer` opens the microphone.
     public func prepareForMicrophoneCapture() async {
         if backgroundSpeakTask != nil { await awaitOngoingSpeech() }
         activeCloudTTSTask?.cancel()
@@ -434,6 +450,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         }
         pcmPlayer.flush()
         pcmPlayer.pauseEngine()
+        if isStudioSessionActive { activateRecordingAudioSession() }
     }
 
     /// Hands-free reply capture with silence-endpoint VAD, `350ms` post-TTS guard, and tail-echo filtering.
@@ -457,11 +474,9 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             return (nil, false, true)
         }
 
-        if playChime {
-            playListeningChime()
-        }
+        if playChime { playListeningChime() }
 
-        ensureStudioSessionReady()
+        if isStudioSessionActive { activateRecordingAudioSession() }
         speechRecognizer.isStudioAudioSessionManaged = isStudioSessionActive
         liveTranscript = ""
 
@@ -543,41 +558,26 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         }
     }
 
-    /// Re-enforces loudspeaker routing (when no personal headset is connected) and studio sound suppression
-    /// after direct microphone usage (e.g. `runDualTriggerWaitForReady`).
-    public func restoreSpeakerRouteAfterListening() {
-        restoreAfterListening()
-    }
+    public func restoreSpeakerRouteAfterListening() { restoreAfterListening() }
 
     private func restoreAfterListening() {
-        if state == .listening {
-            state = .idle
-        }
+        if state == .listening { state = .idle }
         if isStudioSessionActive {
             FuguangSoundEngine.shared.setSuppressedForSpeech(true)
-            enforceSpeakerRouteIfNoHeadset()
+            activatePlaybackAudioSession()
         }
     }
 
-    /// Rejects short accidental transcriptions matching the tail of the just-spoken TTS line
-    /// via `FuguangCore.VoiceEchoFilter`.
     public func sanitizeHeardTranscript(_ raw: String) -> String? {
         VoiceEchoFilter.sanitizeHeardTranscript(raw, lastSpokenText: lastSpokenText)
     }
 
-    private func filterTailEcho(_ raw: String) -> String? {
-        sanitizeHeardTranscript(raw)
-    }
+    private func filterTailEcho(_ raw: String) -> String? { sanitizeHeardTranscript(raw) }
 
-    // MARK: - Interrupt
-
-    /// Instantly stops TTS, concurrent narration, and any in-flight listening (user barge-in / pause / stop).
     public func interrupt() {
         interruptGeneration &+= 1
-        backgroundSpeakTask?.cancel()
-        backgroundSpeakTask = nil
-        activeCloudTTSTask?.cancel()
-        activeCloudTTSTask = nil
+        backgroundSpeakTask?.cancel(); backgroundSpeakTask = nil
+        activeCloudTTSTask?.cancel(); activeCloudTTSTask = nil
         pcmPlayer.flush()
         pcmPlayer.pauseEngine()
         if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }

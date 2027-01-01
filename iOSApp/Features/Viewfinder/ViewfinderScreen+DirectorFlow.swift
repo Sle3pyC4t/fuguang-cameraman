@@ -203,9 +203,8 @@ extension ViewfinderScreen {
         motionTracker.notifyBusyAnalyzing(viewModel.isAnalyzingDirector)
     }
 
-    /// Triggers AI Director framing analysis (called by hands-free `SteadyHoldDetector`, manual `✨ 帮我拍` / voice,
-    /// or V2.4 Subject Alignment tap/lasso). Immediately clears prior guidance and displays prominent thinking state
-    /// BEFORE off-main-thread GPU capture. Enforces Subject Disambiguation + Ironclad Zero-Fake-Green Invariant!
+    /// Triggers AI Director framing analysis (hands-free `SteadyHoldDetector`, manual `✨ 帮我拍`/voice,
+    /// or Subject Alignment tap/lasso). Enforces Subject Disambiguation + Zero-Fake-Green Invariant.
     internal func triggerDirectorAnalysis(
         userIntent: String?,
         selectedSubject: UserSubjectSelection? = nil,
@@ -269,14 +268,15 @@ extension ViewfinderScreen {
         await settings.syncClient(deepSeekClient)
 
         let anchorAttitude = motionTracker.snapshotAnchorAttitude()
+        let analysisStart = ProcessInfo.processInfo.systemUptime
         let encodedFrame: EncodedImageResult
         do {
-            // Paint crisp golden highlight box ONLY when the user just tapped/circled `selectedSubject` on THIS frame!
             encodedFrame = try await cameraEngine.captureCurrentPreviewForAI(
-                preset: .viewfinder,
+                preset: .agentFast,
                 annotatedSelection: selectedSubject
             )
         } catch {
+            FuguangLog.warning("FreeShoot Director frame capture failed", error: error, category: .camera)
             if selectedSubject != nil && viewModel.detectedSubjectName == nil {
                 clearSubjectAlignmentState()
             }
@@ -296,6 +296,10 @@ extension ViewfinderScreen {
 
         let telemetrySnapshot = cameraEngine.telemetry
         let capabilitiesSnapshot = cameraEngine.capabilities
+        FuguangLog.info(
+            "FreeShoot Director start (auto=\(silentOnMissingKey), frame=\(encodedFrame.jpegData.count / 1024)KB, zoom=\(String(format: "%.1f", telemetrySnapshot.zoomFactor))x, intent=\(userIntent ?? "-"))",
+            category: .camera
+        )
 
         do {
             let decision = try await directorCoordinator.requestAnalysis(
@@ -304,6 +308,11 @@ extension ViewfinderScreen {
                 capabilities: capabilitiesSnapshot,
                 userIntent: userIntent,
                 selectedSubject: selectedSubject
+            )
+            let elapsedMs = max(1, Int(((ProcessInfo.processInfo.systemUptime - analysisStart) * 1000.0).rounded()))
+            FuguangLog.info(
+                "FreeShoot Director OK in \(elapsedMs)ms (status=\(decision.subjectStatus.rawValue), score=\(decision.compositionScore), dir=\(decision.guidance?.direction.rawValue ?? "none"), aligned=\(decision.guidance?.isAligned ?? false), look=\(decision.cinemaLook?.lutID ?? "none"))",
+                category: .camera
             )
             guard !Task.isCancelled,
                   viewModel.analysisGeneration == myGen,
@@ -326,9 +335,7 @@ extension ViewfinderScreen {
 
             viewModel.autoSteadyOfflineBackoffUntil = nil
 
-            // Case 3: Ambiguous cluttered scene -> ask user to pick a subject candidate instead of guessing an arrow!
-            // If the user already locked a subject (e.g. post-Smart-Zoom recheck), NEVER bounce back to `.ambiguous`
-            // or drop the locked subject!
+            // Case 3: Ambiguous cluttered scene -> ask user to pick a subject candidate instead of guessing an arrow.
             if selectedSubject == nil, decision.subjectStatus == .ambiguous {
                 motionTracker.clearGuidance()
                 viewModel.cinemaWhisperTask?.cancel()
@@ -344,18 +351,9 @@ extension ViewfinderScreen {
 
             // Clear subject confirmed -> update subject label/box (skipping stale pre-zoom box flash if AI auto-zoomed!)
             viewModel.pendingCandidates = []
-            let resolvedName: String? = {
-                if let named = decision.detectedSubjectName, !named.isEmpty {
-                    return named
-                }
-                if let explicit = selectedSubject?.name, !explicit.isEmpty {
-                    return explicit
-                }
-                if let lockedName = viewModel.lockedSubject?.name, !lockedName.isEmpty {
-                    return lockedName
-                }
-                return nil
-            }()
+            let resolvedName: String? = [decision.detectedSubjectName, selectedSubject?.name, viewModel.lockedSubject?.name]
+                .compactMap { $0 }
+                .first { !$0.isEmpty }
             let resolvedBox = decision.detectedSubjectBox ?? selectedSubject?.normalizedBox
             viewModel.detectedSubjectName = resolvedName
             if let selected = selectedSubject {
@@ -405,7 +403,6 @@ extension ViewfinderScreen {
             }()
 
             // V3.0.1 Live Cinema Autopilot (`一键入戏`) + Optical Intent Whisper
-            // Respects manual Film Roll overrides & suppresses whisper while directional guidance card is active!
             viewModel.activeOpticalIntent = decision.hardware.opticalIntent
             if let look = decision.cinemaLook,
                viewModel.isLiveCinemaLookEnabled,
@@ -432,8 +429,7 @@ extension ViewfinderScreen {
                 viewModel.cinemaWhisperText = nil
             }
 
-            // V3.0 Director's Hidden Frame (`寻景魔镜 · 徕卡亮线框`) — suppressed whenever a directional
-            // movement arrow/reticle cue is active so brightlines NEVER clash with guidance arrows!
+            // V3.0 Director's Hidden Frame (`寻景魔镜`) — suppressed while directional guidance is active.
             if let hidden = decision.hiddenFrame,
                !hasDirectionalMovementCue,
                !viewModel.isSubjectSelectionMode,
@@ -479,8 +475,9 @@ extension ViewfinderScreen {
                 )
             }
         } catch let dsError as DeepSeekError where dsError == .cancelled {
-            // Superseded by newer frame, shutter, or user cancel — ignore cleanly.
+            // Superseded by newer frame, shutter, or user cancel.
         } catch {
+            FuguangLog.warning("FreeShoot Director failed (auto=\(silentOnMissingKey))", error: error, category: .camera)
             if selectedSubject != nil && viewModel.detectedSubjectName == nil {
                 clearSubjectAlignmentState()
             }
@@ -509,10 +506,7 @@ extension ViewfinderScreen {
         }
     }
 
-    /// V2.3 IRONCLAD ZERO-FAKE-GREEN Verify-on-Align Loop:
-    /// - NEVER calls `confirmVerificationAligned` on timeout, error, capture failure, or round cap!
-    /// - ONLY turns green `拍！` when DeepSeek JUST inspected the fresh frame AND
-    ///   `GuidanceStateMachine.shouldAcceptVerificationPass(decision:)` returns `true` (`defects.isEmpty && isAligned == true`).
+    /// Zero-Fake-Green Verify-on-Align Loop (only confirms green when vision verifies `defects.isEmpty && isAligned`).
     internal func triggerVisualVerification() {
         guard settings.hasConfiguredAIKey,
               cameraEngine.isSessionRunning,
@@ -540,11 +534,12 @@ extension ViewfinderScreen {
                 }
             }
 
-            // 5.0s LTE verification timeout: honestly clears guidance + toast + backoff — NEVER fake green `拍！`!
+            // 12.0s verification timeout: honestly clears guidance + toast + backoff — NEVER fake green `拍！`!
             let timeoutTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
                 guard !Task.isCancelled, viewModel.verificationGeneration == myVerifyGen else { return }
                 if motionTracker.isAwaitingVerification {
+                    FuguangLog.warning("FreeShoot Verify round \(currentRound) timed out at 12s", category: .camera)
                     viewModel.verificationTask?.cancel()
                     Task { await directorCoordinator.cancelCurrent() }
                     motionTracker.clearGuidance()
@@ -559,7 +554,7 @@ extension ViewfinderScreen {
             let anchorAttitude = motionTracker.snapshotAnchorAttitude()
             let encodedFrame: EncodedImageResult
             do {
-                encodedFrame = try await cameraEngine.captureCurrentPreviewForAI(preset: .viewfinder)
+                encodedFrame = try await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
             } catch {
                 if !Task.isCancelled, viewModel.verificationGeneration == myVerifyGen {
                     motionTracker.clearGuidance()
@@ -592,7 +587,6 @@ extension ViewfinderScreen {
                 }
 
                 // IRONCLAD INVARIANT: ONLY place `confirmVerificationAligned` can EVER be called!
-                // Also verify the user's hand didn't drift > 6° away while waiting on DeepSeek!
                 let verifyDrift = anchorAttitude.map { motionTracker.angularDriftDegrees(from: $0) } ?? 0.0
                 if GuidanceStateMachine.shouldAcceptVerificationPass(decision: decision) {
                     if verifyDrift <= 6.0 {
@@ -644,9 +638,10 @@ extension ViewfinderScreen {
                     motionTracker.clearGuidance()
                 }
             } catch let dsError as DeepSeekError where dsError == .cancelled {
-                // Superseded or cancelled cleanly.
+                // Superseded cleanly.
             } catch {
                 guard !Task.isCancelled, viewModel.verificationGeneration == myVerifyGen else { return }
+                FuguangLog.warning("FreeShoot Verify round \(currentRound) failed", error: error, category: .camera)
                 motionTracker.clearGuidance()
                 viewModel.autoSteadyOfflineBackoffUntil = Date().addingTimeInterval(10.0)
                 flashToast("复检失败，请检查网络")

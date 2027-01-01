@@ -73,30 +73,17 @@ private actor RouteAMockBridge: AgentHardwareBridge {
         self.captureImage = captureImage
     }
 
-    func setLens(isRear: Bool, capabilities: CameraCapabilityProfile) {
-        self.isRearCamera = isRear
-        self.capabilities = capabilities
-    }
-
-    func setFailCapture(_ fail: Bool) {
-        self.shouldFailCapture = fail
-    }
-
+    func setLens(isRear: Bool, capabilities: CameraCapabilityProfile) { self.isRearCamera = isRear; self.capabilities = capabilities }
+    func setFailCapture(_ fail: Bool) { self.shouldFailCapture = fail }
     func currentShootingContext() async -> (actuator: ActuatorMode, role: ShootingRole, policy: EnvironmentPolicy, isRearCamera: Bool) {
         (.stationaryProp(orientationDegrees: 0), .soloPropped, .privateStudio, isRearCamera)
     }
-
-    func currentTelemetryAndCapabilities() async -> (CameraTelemetry, CameraCapabilityProfile) {
-        (.neutral, capabilities)
-    }
-
+    func currentTelemetryAndCapabilities() async -> (CameraTelemetry, CameraCapabilityProfile) { (.neutral, capabilities) }
     func observeScene(highRes: Bool) async throws -> (jpegData: Data, telemetry: CameraTelemetry, actuator: ActuatorMode) {
         observeCalls += 1
         return (observeImage, .neutral, .stationaryProp(orientationDegrees: 0))
     }
-
     func scanEnvironment(whileActingSpeech: String?) async throws -> [AgentScanKeyframe] { [] }
-
     func moveCamera(yawDeltaDeg: Double, pitchDeltaDeg: Double, whileActingSpeech: String?) async throws -> AgentMoveResult {
         AgentMoveResult(movedByGimbal: false, actualYawDeg: 0, actualPitchDeg: 0, jpegData: observeImage)
     }
@@ -450,11 +437,16 @@ public enum BailianAgentRouteATestSuite {
             try assertEqual(preserved.shot(withID: "v60_shot_2")?.phAssetLocalID, "PH-V60-002")
             try assertEqual(preserved.shot(withID: "v60_shot_2")?.recipe.film.lutID, "ricoh_positive")
 
-            // `triggerUserInstantCapture()` captures immediately and feeds ~25KB photo back to Agent!
+            // `triggerUserInstantCapture()` captures single-frame `.stillCountdown` (~0.5s, NOT 3-frame burst) and feeds ~25KB photo back!
             await runtime.triggerUserInstantCapture()
             await runtime.waitUntilRunCompletes()
             let afterManual = await runtime.currentSnapshot
             try assertEqual(afterManual.capturedShots.count, 3)
+            let lastCap = await bridge.captureCalls.last
+            let manualCap = try assertNotNil(lastCap)
+            try assertEqual(manualCap.style, .stillCountdown)
+            try assertFalse(manualCap.style.isMultiFrameBurst)
+            try assertEqual(manualCap.countdown, 0)
 
             // `notifyCameraContextChanged()` updates rear-camera context & removes front-only no-2x rule!
             await bridge.setLens(isRear: true, capabilities: .iPhone16Main)
@@ -567,9 +559,9 @@ public enum BailianAgentRouteATestSuite {
                         AgentWireToolCall(id: "v61_s1", name: "speak_and_direct", arguments: ["speech": "把手机垫高一点，侧身看窗光", "wait_for_ready": true])
                     ])
                 case 1:
-                    // Near-duplicate direction MUST be blocked with zero duplicate TTS (`#496`)!
+                    // Consecutive duplicate `speak_and_direct(wait_for_ready: true)` MUST be blocked immediately (`#515`)!
                     return AgentModelTurn(toolCalls: [
-                        AgentWireToolCall(id: "v61_s1_dup", name: "speak_and_direct", arguments: ["speech": "把手机垫高一点，侧身看窗光！", "wait_for_ready": false])
+                        AgentWireToolCall(id: "v61_s1_dup", name: "speak_and_direct", arguments: ["speech": "把手机垫高一点，侧身看窗光！", "wait_for_ready": true])
                     ])
                 case 2:
                     // Second distinct direction without capture MUST emit `anti_loop_warning`!
@@ -584,10 +576,15 @@ public enum BailianAgentRouteATestSuite {
                         AgentWireToolCall(id: "v61_cap", name: "capture_shot", arguments: ["countdown_from": 0, "style": "candidMotion"])
                     ])
                 case 4:
+                    // V6.2: Parallel `mark_shot_verdict(spoken_feedback: X)` + `speak_and_direct(speech: X, wait_for_ready: true)`
+                    // MUST play TTS for X EXACTLY ONCE and still run `wait_for_ready` (`#513`)!
                     return AgentModelTurn(toolCalls: [
                         AgentWireToolCall(id: "v61_v1", name: "mark_shot_verdict", arguments: [
                             "shot_id": "v60_shot_1", "passed": true, "score": 9,
-                            "critique": "自然通透", "spoken_feedback": "这张很自然！"
+                            "critique": "自然通透", "spoken_feedback": "关顶灯，手搭桌沿，下巴微前探再轻压"
+                        ]),
+                        AgentWireToolCall(id: "v62_s_dup_wait", name: "speak_and_direct", arguments: [
+                            "speech": "关顶灯，手搭桌沿，下巴微前探再轻压", "wait_for_ready": true
                         ])
                     ])
                 case 5:
@@ -615,8 +612,10 @@ public enum BailianAgentRouteATestSuite {
             try assertEqual(snap.capturedShots.count, 1)
             try assertEqual(snap.capturedShots[0].verdictPassed, true)
             try assertEqual(snap.capturedShots[0].criticScore, 90)
-            let speaks = await bridge.speakCalls.map(\.speech)
-            try assertTrue(speaks.contains("这张很自然！"))
+            let speakRecords = await bridge.speakCalls
+            let speaks = speakRecords.map(\.speech)
+            try assertEqual(speaks.filter { $0 == "关顶灯，手搭桌沿，下巴微前探再轻压" }.count, 1)
+            try assertTrue(speakRecords.contains { $0.speech.isEmpty && $0.waitForReady })
             try assertFalse(speaks.contains("不该再播报第二次！"))
             try assertEqual(speaks.filter { $0.contains("垫高一点") }.count, 1)
 
@@ -629,8 +628,8 @@ public enum BailianAgentRouteATestSuite {
             try assertTrue(firstVerdictMsg.textContent.contains("next_action"))
             let dupVerdictMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "v61_v2_dup" }))
             try assertTrue(dupVerdictMsg.textContent.contains("\"already_verdicted\":true"))
-            // Watermark 3/2 folded oldest 2 of 3 visuals (Turn-1 + wait_for_ready + capture) -> 1 live visual + 2 archived!
-            try assertEqual(msgs.filter { $0.imagePartCount > 0 }.count, 1)
+            // Watermark 3/2 folded oldest 2 of first 3 visuals, then v62_s_dup_wait attached frame #4 -> 2 live + 2 archived!
+            try assertEqual(msgs.filter { $0.imagePartCount > 0 }.count, 2)
             try assertEqual(msgs.filter { $0.textContent.contains("[历史视觉帧 #") }.count, 2)
 
             // 5b. `QwenTTSClient` exits immediately on `finish_reason: "stop"` even if server hangs before TCP EOF!

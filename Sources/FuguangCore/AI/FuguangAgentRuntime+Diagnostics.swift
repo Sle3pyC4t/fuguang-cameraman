@@ -45,7 +45,7 @@ extension FuguangAgentRuntime {
         frameKB: Int?,
         antiLoopWarned: Bool
     ) {
-        let reason = result.triggerReason ?? "spoken"
+        let reason = result.triggerReason ?? (result.interrupted ? "interrupted" : "spoken")
         let heard = previewText(result.heardReply, limit: 60)
         let kbNote = frameKB.map { " frame=\($0)KB" } ?? ""
         let warnNote = antiLoopWarned ? " [anti_loop_warning]" : ""

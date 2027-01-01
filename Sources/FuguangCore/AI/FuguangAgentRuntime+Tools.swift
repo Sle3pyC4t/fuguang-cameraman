@@ -262,32 +262,40 @@ extension FuguangAgentRuntime {
 
     private func runSpeakAndDirect(callID: String, args: AgentJSONValue, generation gen: UInt64) async throws -> ToolOutcome {
         let speech = (args["speech"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if Self.isNearDuplicateSpeech(speech, previous: lastSpokenDirectionText) {
+        let expectReply = args["expect_reply"]?.boolValue ?? false
+        let waitForReady = args["wait_for_ready"]?.boolValue ?? false
+        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 4.0, 2.0), 6.0)
+        let isDuplicate = Self.isNearDuplicateSpeech(speech, previous: lastSpokenDirectionText)
+        let keepWaitWithoutRepeat = isDuplicate && waitForReady && consecutiveSpeakWithoutCaptureCount == 0
+        if isDuplicate && !keepWaitWithoutRepeat {
             consecutiveSpeakWithoutCaptureCount += 1
-            FuguangLog.warning(
-                "DUPLICATE_SPEECH_BLOCKED speak_and_direct(speech=\"\(Self.previewText(speech))\")",
-                category: .agent
-            )
+            FuguangLog.warning("DUPLICATE_SPEECH_BLOCKED speak_and_direct(speech=\"\(Self.previewText(speech))\")", category: .agent)
             return ToolOutcome(json: compactJSON([
                 "ok": false,
                 "duplicate_speech_blocked": true,
                 "instruction": "你刚才已经说过相同指令，系统已拦截复读！禁止再重复指挥，请立刻基于当前画面调用 capture_shot(countdown_from: 0) 抓拍，或换全新角度/直接 finish_shoot！"
             ]))
         }
-        let expectReply = args["expect_reply"]?.boolValue ?? false
-        let waitForReady = args["wait_for_ready"]?.boolValue ?? false
-        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 4.0, 2.0), 6.0)
-        Self.logSpeakAndDirectStart(speech: speech, waitForReady: waitForReady, maxWait: maxWait)
-
-        snapshot.latestSubtitle = speech
-        snapshot.phase = .speaking
-        await publishSnapshot()
+        let effectiveSpeech = keepWaitWithoutRepeat ? "" : speech
+        if keepWaitWithoutRepeat {
+            FuguangLog.info(
+                "Tool speak_and_direct DUPLICATE_SPEECH_SKIPPED_KEEP_WAIT (wait=true max=\(String(format: "%.1fs", maxWait)))",
+                category: .agent
+            )
+        } else {
+            Self.logSpeakAndDirectStart(speech: speech, waitForReady: waitForReady, maxWait: maxWait)
+            snapshot.latestSubtitle = speech
+            snapshot.phase = .speaking
+            await publishSnapshot()
+        }
 
         let result = try await bridge.speakAndDirect(
-            speech: speech, expectReply: expectReply, waitForReady: waitForReady, maxWaitSeconds: maxWait
+            speech: effectiveSpeech, expectReply: expectReply, waitForReady: waitForReady, maxWaitSeconds: maxWait
         )
+        if !effectiveSpeech.isEmpty {
+            lastSpokenDirectionText = effectiveSpeech
+        }
         if !speech.isEmpty {
-            lastSpokenDirectionText = speech
             consecutiveSpeakWithoutCaptureCount += 1
         }
         if let heard = result.heardReply { snapshot.latestHeardText = heard }
@@ -455,6 +463,7 @@ extension FuguangAgentRuntime {
             snapshot.phase = .speaking
             await publishSnapshot()
             _ = try? await bridge.speakAndDirect(speech: spokenFeedback, expectReply: false, waitForReady: false, maxWaitSeconds: 0)
+            lastSpokenDirectionText = spokenFeedback
         } else {
             await publishSnapshot()
         }
@@ -539,7 +548,7 @@ extension FuguangAgentRuntime {
                 planShotID: resolvedPlanID,
                 preSpeech: nil,
                 countdownFrom: 0,
-                style: .candidMotion,
+                style: .stillCountdown,
                 saveRAW: false
             )
         } catch {

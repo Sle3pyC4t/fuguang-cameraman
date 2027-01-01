@@ -79,14 +79,14 @@ public final class StreamingPCMPlayer {
         return (s.0, s.1, s.2, audioEngine.mainMixerNode.outputVolume)
     }
 
-    /// Returns current active output route port name and iOS system output volume (`0.0...1.0`).
-    public static func currentAudioRouteTelemetry() -> (port: String, sysVol: Float) {
+    /// Returns current active audio session category, output route port name, and system volume (`0.0...1.0`).
+    public static func currentAudioRouteTelemetry() -> (cat: String, port: String, sysVol: Float) {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         let port = session.currentRoute.outputs.first?.portType.rawValue ?? "none"
-        return (port, session.outputVolume)
+        return (session.category.rawValue, port, session.outputVolume)
         #else
-        return ("macos", 1.0)
+        return ("AVAudioSessionCategoryPlayback", "macos", 1.0)
         #endif
     }
 
@@ -275,7 +275,19 @@ public final class StreamingPCMPlayer {
         syncOutputVolumeForCurrentRoute()
         if !audioEngine.isRunning {
             audioEngine.prepare()
-            try audioEngine.start()
+            do {
+                try audioEngine.start()
+            } catch {
+                // Recover cleanly from `.playAndRecord <-> .playback` hardware sample-rate / channel format switches.
+                audioEngine.stop()
+                audioEngine.detach(playerNode)
+                audioEngine.reset()
+                audioEngine.attach(playerNode)
+                audioEngine.connect(playerNode, to: audioEngine.mainMixerNode, format: format)
+                syncOutputVolumeForCurrentRoute()
+                audioEngine.prepare()
+                try audioEngine.start()
+            }
         }
     }
 

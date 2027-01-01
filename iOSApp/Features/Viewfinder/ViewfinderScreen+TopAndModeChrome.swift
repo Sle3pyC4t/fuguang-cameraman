@@ -324,7 +324,20 @@ extension ViewfinderScreen {
             isAdjustingExposureDrag = false
             Task { await agentViewModel.enterStudioMode() }
         } else {
-            Task { await agentViewModel.exitStudioMode() }
+            viewModel.autoSteadyOfflineBackoffUntil = nil
+            viewModel.isLiveCinemaLookDismissedForScene = false
+            motionTracker.clearGuidance()
+            motionTracker.setAutoSteadyPaused(isSubjectInteractionActive)
+            FuguangLog.info(
+                "Switched mode to 自由拍 (autoGuidance=\(settings.isAutoGuidanceEnabled), hasKey=\(settings.hasConfiguredAIKey))",
+                category: .ui
+            )
+            Task {
+                await agentViewModel.exitStudioMode()
+                if cameraEngine.isHardwareLockedByAI {
+                    await cameraEngine.resetToAutomatic()
+                }
+            }
         }
     }
 

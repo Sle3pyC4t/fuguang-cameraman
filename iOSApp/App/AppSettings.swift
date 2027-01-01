@@ -477,7 +477,7 @@ public final class AppSettings: ObservableObject {
         return DeepSeekConfiguration(
             baseURL: bailianURL,
             model: QwenRealtimeConfiguration.defaultVisionCriticModel,
-            directorTimeout: 8.5,
+            directorTimeout: 18.0,
             darkroomTimeout: 30.0,
             burstTimeout: 30.0,
             connectionTestTimeout: 10.0,
