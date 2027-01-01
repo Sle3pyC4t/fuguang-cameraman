@@ -110,9 +110,11 @@ public struct AgentStudioView: View {
                         if viewModel.isListeningForBargeIn || snap.phase == .listening {
                             StudioVoiceListeningLeaf(
                                 voiceDirector: viewModel.voiceDirector,
-                                accent: opticalJade
+                                accent: opticalJade,
+                                onTapToFinish: {
+                                    viewModel.triggerBargeInVoice()
+                                }
                             )
-                            .allowsHitTesting(false)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else if snap.phase == .waitingForUser {
                             Button {

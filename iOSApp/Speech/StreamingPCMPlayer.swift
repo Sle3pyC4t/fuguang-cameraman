@@ -8,19 +8,24 @@ import FuguangCore
 /// - `.dataPlayedBack` completion callbacks with bounded safety timeout so `.AVAudioEngineConfigurationChange`
 ///   can NEVER deadlock `awaitPlaybackDrained()`.
 /// - Lightweight `pauseEngine()` between speech turns so only ONE `AVAudioEngine` runs when STT opens the mic.
-/// - `< 20ms` instant `flush()` barge-in cutoff and `0.82` speaker headroom (`1.0` on headsets).
+/// - `< 20ms` instant `flush()` barge-in cutoff and full Media loudness with soft-knee gain limiting.
 @MainActor
 public final class StreamingPCMPlayer {
 
     public private(set) var isPlaying: Bool = false
 
     private nonisolated static let sampleRate: Double = 24_000.0
-    private nonisolated static let speakerOutputVolume: Float = 0.82
+    private nonisolated static let speakerOutputVolume: Float = 1.0
+    private nonisolated static let speakerSoftLimiterGain: Float = 1.65
+    private nonisolated static let headsetSoftLimiterGain: Float = 1.25
 
     private struct PlaybackState {
         var generation: UInt64 = 0
         var scheduledBufferCount: Int = 0
         var scheduledFrames: Int64 = 0
+        var peakRMS: Float = 0.0
+        var maxAbs: Float = 0.0
+        var appliedGain: Float = 1.0
     }
 
     private let audioEngine = AVAudioEngine()
@@ -58,8 +63,31 @@ public final class StreamingPCMPlayer {
     /// Ensures the engine graph is connected and running before scheduling streaming chunks.
     public func prepareForStreaming() throws {
         trailingByte = nil
+        let initialGain: Float = isPersonalHeadsetRouted() ? Self.headsetSoftLimiterGain : Self.speakerSoftLimiterGain
+        playbackState.withLock { state in
+            state.peakRMS = 0.0
+            state.maxAbs = 0.0
+            state.appliedGain = initialGain
+        }
         try ensureEngineRunning()
         syncOutputVolumeForCurrentRoute()
+    }
+
+    /// Returns loudness diagnostics for the current/most-recent streaming utterance.
+    public func lastPlaybackMetrics() -> (peakRMS: Float, maxAbs: Float, gain: Float, mixerVol: Float) {
+        let s = playbackState.read { ($0.peakRMS, $0.maxAbs, $0.appliedGain) }
+        return (s.0, s.1, s.2, audioEngine.mainMixerNode.outputVolume)
+    }
+
+    /// Returns current active output route port name and iOS system output volume (`0.0...1.0`).
+    public static func currentAudioRouteTelemetry() -> (port: String, sysVol: Float) {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        let port = session.currentRoute.outputs.first?.portType.rawValue ?? "none"
+        return (port, session.outputVolume)
+        #else
+        return ("macos", 1.0)
+        #endif
     }
 
     /// Enqueues a 24 kHz mono little-endian Int16 PCM chunk for click-free streaming playback.
@@ -87,14 +115,26 @@ public final class StreamingPCMPlayer {
               let floatChannel = buffer.floatChannelData?[0] else { return false }
         buffer.frameLength = frameCount
 
+        let gain: Float = isPersonalHeadsetRouted() ? Self.headsetSoftLimiterGain : Self.speakerSoftLimiterGain
+        var sumSquares: Float = 0.0
+        var chunkMaxAbs: Float = 0.0
         alignedData.withUnsafeBytes { rawBytes in
             let stride = MemoryLayout<Int16>.size
             let scale: Float = 1.0 / 32_768.0
             for i in 0..<sampleCount {
                 let rawSample = rawBytes.loadUnaligned(fromByteOffset: i * stride, as: Int16.self)
-                floatChannel[i] = Float(Int16(littleEndian: rawSample)) * scale
+                let boosted = Float(Int16(littleEndian: rawSample)) * scale * gain
+                let magnitude = abs(boosted)
+                let limited: Float = magnitude > 0.85
+                    ? copysignf(0.85 + 0.15 * tanhf((magnitude - 0.85) / 0.15), boosted)
+                    : boosted
+                floatChannel[i] = limited
+                sumSquares += limited * limited
+                let absVal = abs(limited)
+                if absVal > chunkMaxAbs { chunkMaxAbs = absVal }
             }
         }
+        let chunkRMS = sqrtf(sumSquares / Float(sampleCount))
 
         do {
             try ensureEngineRunning()
@@ -107,6 +147,9 @@ public final class StreamingPCMPlayer {
         let activeGen = playbackState.withLock { state -> UInt64 in
             state.scheduledBufferCount += 1
             state.scheduledFrames += Int64(sampleCount)
+            if chunkRMS > state.peakRMS { state.peakRMS = chunkRMS }
+            if chunkMaxAbs > state.maxAbs { state.maxAbs = chunkMaxAbs }
+            state.appliedGain = gain
             return state.generation
         }
         if !isPlaying { isPlaying = true }
@@ -215,7 +258,7 @@ public final class StreamingPCMPlayer {
         audioEngine.reset()
     }
 
-    /// Adjusts mixer volume (`0.82` speaker headroom vs `1.0` headphones/earbuds).
+    /// Keeps full Media loudness (`1.0`) on both speaker and personal headsets (gain limiting runs per-sample).
     public func syncOutputVolumeForCurrentRoute() {
         audioEngine.mainMixerNode.outputVolume = isPersonalHeadsetRouted() ? 1.0 : Self.speakerOutputVolume
     }

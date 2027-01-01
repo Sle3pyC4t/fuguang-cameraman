@@ -15,7 +15,7 @@ public enum FuguangLogCategory: String, CaseIterable, Sendable {
     case ui
 }
 
-/// Severity levels mirrored across `os.Logger` and the 200-entry diagnostics ring buffer.
+/// Severity levels mirrored across `os.Logger` and the 500-entry diagnostics ring buffer.
 public enum FuguangLogLevel: String, Sendable {
     case debug = "DEBUG"
     case info = "INFO"
@@ -25,11 +25,11 @@ public enum FuguangLogLevel: String, Sendable {
 
 // MARK: - FuguangLog
 
-/// Lightweight, thread-safe unified logger backed by `os.Logger` plus a 200-entry in-memory ring buffer
+/// Lightweight, thread-safe unified logger backed by `os.Logger` plus a 500-entry in-memory ring buffer
 /// with mandatory secret redaction (`sk-...` and `Bearer ...`) prior to emission or retention.
 public enum FuguangLog: Sendable {
     public static let subsystem = "com.fuguang.cameraman"
-    public static let maxBufferedEntries = 200
+    public static let maxBufferedEntries = 500
 
     private static let ringBuffer = OSAllocatedUnfairLock<[String]>(initialState: [])
 

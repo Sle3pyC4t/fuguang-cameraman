@@ -222,7 +222,11 @@ public enum AgentRuntimeTestSuite {
                 }
             }
 
-            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            let runtime = FuguangAgentRuntime(
+                client: client,
+                bridge: bridge,
+                config: FuguangAgentConfig(visualHighWatermark: 8, visualFoldBatchSize: 5, errorRetryDelayNanoseconds: 0)
+            )
             await runtime.startSessionAndWait(initialGoal: "拍窗边人像")
 
             let snap = await runtime.currentSnapshot
@@ -301,7 +305,11 @@ public enum AgentRuntimeTestSuite {
                 try assertTrue(joined.contains("停！别转了，直接收工"))
                 return AgentModelTurn(toolCalls: [AgentWireToolCall(id: "fin", name: "finish_shoot", arguments: ["summary_speech": "好，立刻收工！", "top_shot_ids": .array([])])])
             }
-            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            let runtime = FuguangAgentRuntime(
+                client: client,
+                bridge: bridge,
+                config: FuguangAgentConfig(visualHighWatermark: 8, visualFoldBatchSize: 5, errorRetryDelayNanoseconds: 0)
+            )
             let bargeBox = TaskBox()
             await bridge.setOnSpeak { _ in
                 if await injected.tryTrip() {
@@ -346,7 +354,11 @@ public enum AgentRuntimeTestSuite {
                 default: return AgentModelTurn(toolCalls: [AgentWireToolCall(id: "fin", name: "finish_shoot", arguments: ["summary_speech": "收工", "top_shot_ids": .array(["shot_cap_3"])])])
                 }
             }
-            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            let runtime = FuguangAgentRuntime(
+                client: client,
+                bridge: bridge,
+                config: FuguangAgentConfig(visualHighWatermark: 8, visualFoldBatchSize: 5, errorRetryDelayNanoseconds: 0)
+            )
             await runtime.startSessionAndWait(initialGoal: "测上限")
 
             let snap = await runtime.currentSnapshot
@@ -371,7 +383,11 @@ public enum AgentRuntimeTestSuite {
                 }
                 return AgentModelTurn(toolCalls: [AgentWireToolCall(id: "fin", name: "finish_shoot", arguments: ["summary_speech": "三分法构图曝光高光ISO色温收工！", "top_shot_ids": .array([])])])
             }
-            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            let runtime = FuguangAgentRuntime(
+                client: client,
+                bridge: bridge,
+                config: FuguangAgentConfig(visualHighWatermark: 8, visualFoldBatchSize: 5, errorRetryDelayNanoseconds: 0)
+            )
             await runtime.startSessionAndWait(initialGoal: "咖啡馆自拍")
 
             let moves = await bridge.moveCalls
@@ -527,7 +543,11 @@ public enum AgentRuntimeTestSuite {
                     ])
                 }
             }
-            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            let runtime = FuguangAgentRuntime(
+                client: client,
+                bridge: bridge,
+                config: FuguangAgentConfig(visualHighWatermark: 8, visualFoldBatchSize: 5, errorRetryDelayNanoseconds: 0)
+            )
             await bridge.setOnSpeak { speech in
                 if speech.contains("收工啦"), await didInterrupt.tryTrip() {
                     let t = Task { await runtime.injectUserUtterance("先别收工，再拍一张") }

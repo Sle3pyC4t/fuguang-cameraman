@@ -310,7 +310,7 @@ public actor QwenTTSClient {
         var yieldedPCMBytes = 0
         var fallbackAudioURL: URL?
 
-        for try await wire in transport.openStream(for: request) {
+        streamLoop: for try await wire in transport.openStream(for: request) {
             try Task.checkCancellation()
             switch wire {
             case .response(let statusCode, _):
@@ -341,6 +341,10 @@ public actor QwenTTSClient {
                         yieldedPCMBytes += pcmChunk.count
                         continuation.yield(pcmChunk)
                     }
+                }
+                if yieldedPCMBytes > 0,
+                   root["output"]?["finish_reason"]?.stringValue?.lowercased() == "stop" {
+                    break streamLoop
                 }
             }
         }

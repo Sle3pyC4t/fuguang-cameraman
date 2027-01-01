@@ -33,6 +33,9 @@ extension FuguangAgentHardwareBridge {
         let generation = interruptGeneration
         let trimmed = speech.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // Capture visual pose baseline BEFORE speech so poses adjusted DURING the 4–5s TTS are detected immediately!
+        let preSpeechPixels: [UInt8]? = waitForReady ? await cameraEngine.capturePreviewGrayscale16x16() : nil
+
         if !trimmed.isEmpty {
             emitTransientSnapshot { snapshot in
                 snapshot.phase = .speaking
@@ -44,12 +47,13 @@ extension FuguangAgentHardwareBridge {
             }
         }
 
-        // Dual-trigger wait: parallel verbal readiness ("好了/可以了/开始") + 16×16 visual pose motion-and-settle (0.9s), default 5.5s.
+        // Dual-trigger wait: parallel verbal readiness + pre-speech 16×16 pose-settle (0.9s) / steady-hold (2.2s), default 4.0s.
         if waitForReady {
-            let requested = (maxWaitSeconds.isFinite && maxWaitSeconds > 0) ? maxWaitSeconds : 5.5
+            let requested = (maxWaitSeconds.isFinite && maxWaitSeconds > 0) ? maxWaitSeconds : 4.0
             return await runDualTriggerWaitForReady(
-                maxWaitSeconds: min(max(requested, 2.0), 8.0),
-                generation: generation
+                maxWaitSeconds: min(max(requested, 2.0), 6.0),
+                generation: generation,
+                preSpeechBaselinePixels: preSpeechPixels
             )
         }
 
@@ -242,7 +246,8 @@ extension FuguangAgentHardwareBridge {
 
     private func runDualTriggerWaitForReady(
         maxWaitSeconds: Double,
-        generation: UInt64
+        generation: UInt64,
+        preSpeechBaselinePixels: [UInt8]? = nil
     ) async -> AgentSpeakResult {
         emitTransientSnapshot { snapshot in
             snapshot.phase = .waitingForUser
@@ -250,8 +255,8 @@ extension FuguangAgentHardwareBridge {
 
         let baselineLuma = Double(cameraEngine.telemetry.meanLuma)
         let baselineAttitude = motionTracker.currentAttitudeSnapshot()
-        let baselinePixels = await cameraEngine.capturePreviewGrayscale16x16()
-        let startedAt = ProcessInfo.processInfo.systemUptime
+        let postSpeechPixels = await cameraEngine.capturePreviewGrayscale16x16()
+        let baselinePixels = preSpeechBaselinePixels ?? postSpeechPixels
 
         // Drain any concurrent TTS and pause StreamingPCMPlayer's AVAudioEngine BEFORE opening mic (`P0-CAM-2`).
         await voiceDirector.prepareForMicrophoneCapture()
@@ -277,13 +282,17 @@ extension FuguangAgentHardwareBridge {
             voiceDirector.restoreSpeakerRouteAfterListening()
         }
 
+        let waitLoopStartedAt = ProcessInfo.processInfo.systemUptime
         var lastSpeech = ""
-        var lastSpeechChangeAt = startedAt
+        var lastSpeechChangeAt = waitLoopStartedAt
         var sceneChanged = false
-        var lastSceneChangeAt = startedAt
+        var lastSceneChangeAt = waitLoopStartedAt
+        var steadySince = waitLoopStartedAt
         var lastLuma = baselineLuma
         var lastAttitude = baselineAttitude
-        var lastPixels = baselinePixels
+        var lastPixels = postSpeechPixels ?? baselinePixels
+        var maxBaseDiff = 0.0
+        var maxStepDiff = 0.0
 
         var triggerReason = "timeout"
         var heardReply: String?
@@ -320,17 +329,18 @@ extension FuguangAgentHardwareBridge {
                 }
             }
 
-            // B. Off-main 16×16 pixel-diff visual pose movement (>0.045) + steady hold (<0.025 for 0.9s),
-            //    working seamlessly on desk-propped phones with 0ms main-thread GPU readback stall!
+            // B. Off-main 16×16 pixel-diff vs pre-speech baseline (>0.055) + steady hold (0.9s pose_settled / 2.2s user_held_steady).
             let curPixels = await cameraEngine.capturePreviewGrayscale16x16()
             var pixelStepDiff = 0.0
             var pixelBaseDiff = 0.0
             if let cur = curPixels {
                 if let prev = lastPixels {
                     pixelStepDiff = Self.meanAbsPixelDiff(prev, cur)
+                    if pixelStepDiff > maxStepDiff { maxStepDiff = pixelStepDiff }
                 }
                 if let base = baselinePixels {
                     pixelBaseDiff = Self.meanAbsPixelDiff(base, cur)
+                    if pixelBaseDiff > maxBaseDiff { maxBaseDiff = pixelBaseDiff }
                 }
                 lastPixels = cur
             }
@@ -358,18 +368,24 @@ extension FuguangAgentHardwareBridge {
             if pixelStepDiff > 0.045 || pixelBaseDiff > 0.055 || lumaDeltaFromBase >= 0.09 || attitudeDeltaFromBase >= 12.0 {
                 sceneChanged = true
             }
-            if pixelStepDiff >= 0.025 || lumaStep >= 0.03 || attitudeStep >= 2.5 {
+            if pixelStepDiff >= 0.025 || lumaStep >= 0.025 || attitudeStep >= 2.0 {
                 lastSceneChangeAt = now
+                steadySince = now
             }
             lastLuma = curLuma
             lastAttitude = curAttitude
 
             if sceneChanged && (now - lastSceneChangeAt) >= 0.9 {
-                triggerReason = "scene_changed_and_settled"
+                triggerReason = "pose_settled"
                 break
             }
 
-            if (now - startedAt) >= maxWaitSeconds {
+            if (now - steadySince) >= 2.2 {
+                triggerReason = "user_held_steady"
+                break
+            }
+
+            if (now - waitLoopStartedAt) >= maxWaitSeconds {
                 triggerReason = "timeout"
                 break
             }
@@ -379,6 +395,12 @@ extension FuguangAgentHardwareBridge {
             recognizer.cancelListening()
             micActive = false
         }
+
+        let waitElapsedMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - waitLoopStartedAt) * 1000.0).rounded()))
+        FuguangLog.info(
+            "wait_for_ready exit: reason=\(triggerReason), elapsed=\(waitElapsedMs)ms, sceneChanged=\(sceneChanged), maxBaseDiff=\(String(format: "%.3f", maxBaseDiff)), maxStepDiff=\(String(format: "%.3f", maxStepDiff)), heard=\"\(heardReply ?? "")\"",
+            category: .voice
+        )
 
         let freshFrame = try? await cameraEngine.captureCurrentPreviewForAI(preset: .agentFast)
         return AgentSpeakResult(

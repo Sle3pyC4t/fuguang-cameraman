@@ -543,11 +543,121 @@ public enum BailianAgentRouteATestSuite {
             try assertEqual(failedSnap.phase, .paused)
             try assertEqual(failedSnap.latestSubtitle, "刚才没拍上，点继续再试一次")
 
-            // 4e. Tool schema verbosity & 448px alignment (`#469` P1-UX-3)
+            // 4e. Tool schema verbosity & 448px alignment (`#469` P1-UX-3, `#489` V6.1)
             let speakProps = AgentPromptBuilder.toolDefinition(for: .speakAndDirect).function.parameters["properties"]
             try assertTrue(speakProps?["speech"]?["description"]?.stringValue?.contains("6–18 字") == true)
-            try assertTrue(speakProps?["max_wait_seconds"]?["description"]?.stringValue?.contains("5.5") == true)
+            try assertTrue(speakProps?["max_wait_seconds"]?["description"]?.stringValue?.contains("4.0") == true)
             try assertTrue(AgentPromptBuilder.toolDefinition(for: .observeScene).function.description.contains("448px"))
+        }
+
+        // 5. V6.1 Real-Device Fixes (`#489`): duplicate `mark_shot_verdict` guard, default `visualHighWatermark = 3`
+        //    compaction + decisive `wait_for_ready` prompt, and `QwenTTSClient` `finish_reason: "stop"` immediate exit!
+        await runner.runAsync("RouteATests.v61DuplicateVerdictGuardWatermark3CompactionAndTTSFinishStopExit") {
+            // 5a. Duplicate `mark_shot_verdict` MUST block re-verdicting & re-speaking + default watermark 3/2 folds at 3rd frame
+            let bridge = RouteAMockBridge()
+            let defaultCfg = FuguangAgentConfig()
+            try assertEqual(defaultCfg.visualHighWatermark, 3)
+            try assertEqual(defaultCfg.visualFoldBatchSize, 2)
+
+            let sawDecisivePrompt = AILockedBox<Bool>(false)
+            let client = RouteAScriptedClient { step, messages, _, _ in
+                switch step {
+                case 0:
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_s1", name: "speak_and_direct", arguments: ["speech": "把手机垫高一点，侧身看窗光", "wait_for_ready": true])
+                    ])
+                case 1:
+                    // Near-duplicate direction MUST be blocked with zero duplicate TTS (`#496`)!
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_s1_dup", name: "speak_and_direct", arguments: ["speech": "把手机垫高一点，侧身看窗光！", "wait_for_ready": false])
+                    ])
+                case 2:
+                    // Second distinct direction without capture MUST emit `anti_loop_warning`!
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_s2", name: "speak_and_direct", arguments: ["speech": "手搭杯沿微低头看镜头", "wait_for_ready": false])
+                    ])
+                case 3:
+                    if messages.contains(where: { $0.textContent.contains("直接调用 capture_shot(countdown_from: 0) 瞬拍") }) {
+                        sawDecisivePrompt.set(true)
+                    }
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_cap", name: "capture_shot", arguments: ["countdown_from": 0, "style": "candidMotion"])
+                    ])
+                case 4:
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_v1", name: "mark_shot_verdict", arguments: [
+                            "shot_id": "v60_shot_1", "passed": true, "score": 9,
+                            "critique": "自然通透", "spoken_feedback": "这张很自然！"
+                        ])
+                    ])
+                case 5:
+                    // Model erroneously attempts to call `mark_shot_verdict` AGAIN on the exact same `v60_shot_1`!
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_v2_dup", name: "mark_shot_verdict", arguments: [
+                            "shot_id": "v60_shot_1", "passed": false, "score": 3,
+                            "critique": "重复误评", "spoken_feedback": "不该再播报第二次！"
+                        ])
+                    ])
+                default:
+                    return AgentModelTurn(toolCalls: [
+                        AgentWireToolCall(id: "v61_fin", name: "finish_shoot", arguments: [
+                            "summary_speech": "收工！", "top_shot_ids": .array(["v60_shot_1"])
+                        ])
+                    ])
+                }
+            }
+
+            let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
+            await runtime.startSessionAndWait(initialGoal: "V6.1 实测防重复")
+
+            try assertTrue(sawDecisivePrompt.get())
+            let snap = await runtime.currentSnapshot
+            try assertEqual(snap.capturedShots.count, 1)
+            try assertEqual(snap.capturedShots[0].verdictPassed, true)
+            try assertEqual(snap.capturedShots[0].criticScore, 90)
+            let speaks = await bridge.speakCalls.map(\.speech)
+            try assertTrue(speaks.contains("这张很自然！"))
+            try assertFalse(speaks.contains("不该再播报第二次！"))
+            try assertEqual(speaks.filter { $0.contains("垫高一点") }.count, 1)
+
+            let msgs = await runtime.conversationMessages
+            let dupSpeakMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "v61_s1_dup" }))
+            try assertTrue(dupSpeakMsg.textContent.contains("\"duplicate_speech_blocked\":true"))
+            let warnSpeakMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "v61_s2" }))
+            try assertTrue(warnSpeakMsg.textContent.contains("anti_loop_warning"))
+            let firstVerdictMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "v61_v1" }))
+            try assertTrue(firstVerdictMsg.textContent.contains("next_action"))
+            let dupVerdictMsg = try assertNotNil(msgs.first(where: { $0.toolCallID == "v61_v2_dup" }))
+            try assertTrue(dupVerdictMsg.textContent.contains("\"already_verdicted\":true"))
+            // Watermark 3/2 folded oldest 2 of 3 visuals (Turn-1 + wait_for_ready + capture) -> 1 live visual + 2 archived!
+            try assertEqual(msgs.filter { $0.imagePartCount > 0 }.count, 1)
+            try assertEqual(msgs.filter { $0.textContent.contains("[历史视觉帧 #") }.count, 2)
+
+            // 5b. `QwenTTSClient` exits immediately on `finish_reason: "stop"` even if server hangs before TCP EOF!
+            struct HangingTailTTSTransport: QwenTTSTransport {
+                let b64Chunk: String
+                func openStream(for request: URLRequest) -> AsyncThrowingStream<QwenTTSWireChunk, Error> {
+                    let payload = b64Chunk
+                    return AsyncThrowingStream { continuation in
+                        continuation.yield(.response(statusCode: 200, contentType: "text/event-stream"))
+                        continuation.yield(.line("data: {\"output\":{\"finish_reason\":\"stop\",\"audio\":{\"data\":\"\(payload)\"}}}"))
+                        // Intentionally DO NOT call `continuation.finish()` — simulates hanging DashScope TCP EOF tail!
+                    }
+                }
+                func fetchAudio(from url: URL, timeoutSeconds: Double) async throws -> (Data, Int) { (Data(), 404) }
+            }
+
+            let pcmBytes = Data([0x11, 0x22, 0x33, 0x44])
+            let ttsConfig = QwenRealtimeConfiguration(workspaceID: "llm-v61", region: .singapore)
+            let ttsClient = QwenTTSClient(transport: HangingTailTTSTransport(b64Chunk: pcmBytes.base64EncodedString()))
+            let t0 = CFAbsoluteTimeGetCurrent()
+            var collected: [Data] = []
+            for try await chunk in ttsClient.streamSpeechPCM24k(text: "稳了", configuration: ttsConfig, apiKey: "sk-v61-tts-1234", timeoutSeconds: 5.0) {
+                collected.append(chunk)
+            }
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            try assertEqual(collected, [pcmBytes])
+            try assertLessThan(elapsedMs, 500.0)
         }
     }
 

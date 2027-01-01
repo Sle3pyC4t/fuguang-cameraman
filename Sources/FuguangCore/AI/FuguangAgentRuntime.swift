@@ -3,8 +3,8 @@ import Foundation
 /// Lean configuration for `FuguangAgentRuntime` (injectable for deterministic fast unit tests).
 public struct FuguangAgentConfig: Sendable, Equatable {
     public var maxTurnsPerRun: Int
-    /// Watermark KV-cache threshold: keep up to 8 live visual messages untouched (0 prefix edits!),
-    /// then batch-fold the oldest `visualFoldBatchSize` (5) into concise text summaries.
+    /// Watermark KV-cache threshold (`V6.1`): keep up to 3 live 21KB visual messages untouched,
+    /// then batch-fold the oldest `visualFoldBatchSize` (2) into concise text summaries (`<= 45KB` max request).
     public var visualHighWatermark: Int
     public var visualFoldBatchSize: Int
     /// Maximum consecutive transient network retries before gracefully pausing (preserving all shots).
@@ -15,8 +15,8 @@ public struct FuguangAgentConfig: Sendable, Equatable {
 
     public init(
         maxTurnsPerRun: Int = 45,
-        visualHighWatermark: Int = 8,
-        visualFoldBatchSize: Int = 5,
+        visualHighWatermark: Int = 3,
+        visualFoldBatchSize: Int = 2,
         maxTransientRetries: Int = 2,
         maxConsecutiveDuplicateTools: Int = 3,
         maxTokensPerStep: Int = 1400,
@@ -80,6 +80,8 @@ public actor FuguangAgentRuntime {
     internal var consecutiveTextTurns: Int = 0
     internal var recentSignatures: [String] = []
     internal var lastCapturedShotID: String?
+    internal var lastSpokenDirectionText: String = ""
+    internal var consecutiveSpeakWithoutCaptureCount: Int = 0
 
     public init(
         client: any DeepSeekClientProtocol,
@@ -156,6 +158,8 @@ public actor FuguangAgentRuntime {
         consecutiveTextTurns = 0
         recentSignatures = []
         lastCapturedShotID = preservedLastShotID
+        lastSpokenDirectionText = ""
+        consecutiveSpeakWithoutCaptureCount = 0
 
         snapshot = AgentSessionSnapshot(
             phase: .thinking,
@@ -206,6 +210,8 @@ public actor FuguangAgentRuntime {
         }
 
         pendingBargeIns.append(trimmed)
+        lastSpokenDirectionText = ""
+        consecutiveSpeakWithoutCaptureCount = 0
 
         if isCapturingShutter { return }
 
@@ -285,6 +291,8 @@ public actor FuguangAgentRuntime {
         consecutiveErrors = 0
         consecutiveTextTurns = 0
         recentSignatures.removeAll()
+        lastSpokenDirectionText = ""
+        consecutiveSpeakWithoutCaptureCount = 0
         nextStepNeedsThinking = true
 
         let trimmed = instruction?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -412,7 +420,15 @@ public actor FuguangAgentRuntime {
                 if !outcome.visualParts.isEmpty { batchVisualParts.append(contentsOf: outcome.visualParts) }
                 if let summary = outcome.visualSummary { batchSummaries.append(summary) }
                 if outcome.needsThinkingNext { nextStepNeedsThinking = true }
-                if outcome.finishedShoot { didFinish = true }
+                if outcome.finishedShoot {
+                    didFinish = true
+                    for remaining in turn.toolCalls[(idx + 1)...] {
+                        messages.append(.tool(callID: remaining.id, content: compactJSON([
+                            "ok": false, "status": "finished"
+                        ])))
+                    }
+                    break
+                }
             }
 
             if didFinish { return }
@@ -448,7 +464,14 @@ public actor FuguangAgentRuntime {
             let roomNote = (snapshot.shootPlan?.roomNotes.isEmpty == false)
                 ? " | 房间光线：\(snapshot.shootPlan!.roomNotes)" : ""
             for record in liveVisuals.prefix(foldCount) where record.messageIndex < messages.count {
-                messages[record.messageIndex] = .user("[历史视觉帧 #\(record.sequence) 已归档：\(record.summary)\(roomNote)]")
+                let preservedLines = messages[record.messageIndex].textContent
+                    .split(separator: "\n", omittingEmptySubsequences: true)
+                    .map(String.init)
+                    .filter { $0.contains("[会话开始]") || $0.contains("[会话续接]") || $0.contains("[用户插话/指令]") }
+                let preservedSuffix = preservedLines.isEmpty ? "" : "\n" + preservedLines.joined(separator: "\n")
+                messages[record.messageIndex] = .user(
+                    "[历史视觉帧 #\(record.sequence) 已归档：\(record.summary)\(roomNote)]\(preservedSuffix)"
+                )
             }
             liveVisuals.removeFirst(foldCount)
             FuguangLog.info(
@@ -461,6 +484,10 @@ public actor FuguangAgentRuntime {
     private func handleTextOnlyTurn(_ rawText: String?, generation gen: UInt64) async -> Bool {
         consecutiveTextTurns += 1
         let clean = (rawText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        FuguangLog.info(
+            "Agent text-only turn #\(consecutiveTextTurns): \"\(Self.previewText(clean, limit: 80))\"",
+            category: .agent
+        )
         if !clean.isEmpty {
             snapshot.latestSubtitle = clean
             snapshot.phase = .speaking
@@ -632,5 +659,26 @@ public actor FuguangAgentRuntime {
 
     internal func publishSnapshot() async {
         await bridge.onSnapshotUpdated(snapshot)
+    }
+
+    /// Detects exact, substring (`>= 6` chars), or character-bigram Dice (`>= 0.65`) duplicate directions (`#496`).
+    internal static func isNearDuplicateSpeech(_ candidate: String, previous: String) -> Bool {
+        let stripSet = CharacterSet.whitespacesAndNewlines
+            .union(.punctuationCharacters)
+            .union(CharacterSet(charactersIn: "，。！？、；：「」『』~～…"))
+        func normalize(_ text: String) -> String {
+            text.unicodeScalars.filter { !stripSet.contains($0) }.map(String.init).joined().lowercased()
+        }
+        let a = normalize(candidate), b = normalize(previous)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+        if min(a.count, b.count) >= 6, (a.contains(b) || b.contains(a)) { return true }
+        let charsA = Array(a), charsB = Array(b)
+        guard charsA.count >= 2, charsB.count >= 2 else { return false }
+        let bigramsA = Set((0..<(charsA.count - 1)).map { "\(charsA[$0])\(charsA[$0 + 1])" })
+        let bigramsB = Set((0..<(charsB.count - 1)).map { "\(charsB[$0])\(charsB[$0 + 1])" })
+        let overlap = bigramsA.intersection(bigramsB).count
+        let dice = Double(2 * overlap) / Double(bigramsA.count + bigramsB.count)
+        return dice >= 0.65
     }
 }

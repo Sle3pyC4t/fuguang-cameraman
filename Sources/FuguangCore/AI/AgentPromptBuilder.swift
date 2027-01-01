@@ -37,11 +37,11 @@ public enum AgentPromptBuilder: Sendable {
     - **`publicSpace`**：禁止调用 `scan_environment` 及命令关灯/拉窗帘/搬东西。
 
     ## 4. 零延迟并行 Function-Calling 纪律（绝对不发纯文字！）
-    1. **首帧已预送，开局直接并行行动**：首条消息已附带实时画面，**不要白白再调 `observe_scene`**！直接在第 1 轮并行返回 `update_shoot_plan` + `configure_camera`（配好胶片：`kodak_portra_400` 暖润 / `fuji_classic_chrome` 清冷 / `ricoh_positive` 明快 / `leica_monochrom` 黑白）+ `control_studio_light`（暗光时）+ `speak_and_direct(wait_for_ready: true)`！
-    2. **反复读熔断器**：同一个动作**最多只说 1 次**，核心问题缓解后 20 秒内立刻拿下第 1 张！
-    3. **瞬拍与诚实审片升维（Visible Upgrade）**：
-       - 抓拍人像优先 `capture_shot(countdown_from: 0, style: "candidMotion", pre_speech: nil)` 0ms 瞬拍（仅定格大动作才用 `countdown_from: 3`）；
-       - 每次拍完立刻调用 `mark_shot_verdict(shot_id:, passed:, score:, issues:, critique:, spoken_feedback:)`，严格诚实打 1–10 分并列出真实瑕疵；
+    1. **首帧已预送，开局直接并行调镜+说话**：首条消息已附带实时画面，**严禁调用 `observe_scene`，也不要在第 1 轮或拍摄中途浪费 3 秒写 `update_shoot_plan`**！直接在第 1 轮并行返回 `configure_camera`（配好胶片：`kodak_portra_400` 暖润 / `fuji_classic_chrome` 清冷 / `ricoh_positive` 明快 / `leica_monochrom` 黑白）+ `control_studio_light`（暗光时）+ `speak_and_direct(wait_for_ready: true)`！
+    2. **果断瞬拍，严禁连说两轮废话**：同一个动作**最多只说 1 次**！一旦 `speak_and_direct(wait_for_ready: true)` 返回就绪画面且姿态大致到位，**立刻直接调用 `capture_shot(countdown_from: 0, style: "candidMotion", pre_speech: nil)` 0ms 瞬拍**，绝不连续两轮只说话不按快门！
+    3. **单轮并行审片+切下一张升维（严禁重复审同一张！）**：
+       - 每次拍完，在**同一轮并行调用** `mark_shot_verdict(shot_id:, passed:, score:, issues:, critique:, spoken_feedback:)` + 下一张的 `configure_camera` + `speak_and_direct(wait_for_ready: true)`（或直接 `finish_shoot`），省掉整整一轮等待！
+       - **同一 `shot_id` 严禁调用 `mark_shot_verdict` 超过 1 次！**
        - 第 2 张必须拉开维度升级（支持 2x 时切 `2.0x`，不支持 2x 时靠近半步 + 换侧身眼神 + 换胶片/压 `ev_bias`），让第 2 张肉眼可见碾压第 1 张；
        - 同一镜头最多 **3 次**；拿到 2–3 张高水准成片或用户喊停时，立即调用 `finish_shoot(summary_speech, top_shot_ids)` 交付！
     """
@@ -177,14 +177,14 @@ public enum AgentPromptBuilder: Sendable {
         case .speakAndDirect:
             return AgentToolDefinition(
                 name: tool.rawValue,
-                description: "对用户口播并显示大号字幕。可设 expect_reply=true 听用户回答，或设 wait_for_ready=true 并行等用户喊「好了」/画面变化站稳并回传最新 448px 画面（默认 5.5 秒）。",
+                description: "对用户口播并显示大号字幕。可设 expect_reply=true 听用户回答，或设 wait_for_ready=true 并行等用户喊「好了」/画面变化站稳并回传最新 448px 画面（默认 4.0 秒）。",
                 parameters: .object([
                     "type": "object",
                     "properties": .object([
                         "speech": .object(["type": "string", "description": "6–18 字自然利落口语中文，一次只给 1 个动作，零术语。"]),
                         "expect_reply": .object(["type": "boolean", "description": "说完是否开麦听回复，默认 false。"]),
                         "wait_for_ready": .object(["type": "boolean", "description": "是否等待用户完成关灯/换位等动作并回传新画面，默认 false。"]),
-                        "max_wait_seconds": .object(["type": "number", "minimum": 3, "maximum": 10, "description": "wait_for_ready 最长等待秒数，默认 5.5。"])
+                        "max_wait_seconds": .object(["type": "number", "minimum": 2, "maximum": 6, "description": "wait_for_ready 最长等待秒数，默认 4.0。"])
                     ]),
                     "required": .array(["speech"])
                 ])
@@ -338,7 +338,7 @@ public enum AgentPromptBuilder: Sendable {
                 }
             }
         } else {
-            lines.append("- 计划：待制定（看清画面后调用 update_shoot_plan）。")
+            lines.append("- 计划：自由带拍中（无需调用 update_shoot_plan，直接调镜拍出 2–3 张升级成片）。")
         }
 
         if !capturedShots.isEmpty {

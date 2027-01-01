@@ -98,19 +98,19 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     // MARK: - Studio Audio Session
 
-    /// Activates the full-room `.playAndRecord` studio audio session, forces loudspeaker output when no
-    /// Bluetooth headset is connected, suppresses `FuguangSoundEngine`, and enables AirPods remote pause.
     public func activateStudioAudioSession() {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(
                 .playAndRecord,
-                mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetooth]
+                mode: .default,
+                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             )
             try session.setActive(true)
             enforceSpeakerRouteIfNoHeadset()
+            let rt = StreamingPCMPlayer.currentAudioRouteTelemetry()
+            FuguangLog.info("AVAudioSession active: cat=\(session.category.rawValue), mode=\(session.mode.rawValue), out=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol))", category: .voice)
         } catch {
             FuguangLog.warning("Studio audio session activation failed", error: error, category: .voice)
         }
@@ -143,13 +143,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         FuguangSoundEngine.shared.setSuppressedForSpeech(false)
     }
 
-    /// True when TTS audio should actually be spoken aloud (always in `.privateStudio`; only over
-    /// connected Bluetooth earbuds/headphones in `.publicSpace`).
     public var shouldEmitSpokenAudio: Bool {
-        if environmentPolicy == .privateStudio {
-            return true
-        }
-        return isPersonalHeadsetRouted()
+        environmentPolicy == .privateStudio || isPersonalHeadsetRouted()
     }
 
     private func ensureStudioSessionReady() {
@@ -159,9 +154,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         if needsSessionReactivation || session.category != .playAndRecord {
             activateStudioAudioSession()
         } else {
-            do {
-                try session.setActive(true)
-            } catch {
+            do { try session.setActive(true) } catch {
                 FuguangLog.warning("Studio audio session re-activation failed", error: error, category: .voice)
             }
             enforceSpeakerRouteIfNoHeadset()
@@ -193,14 +186,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     // MARK: - Speak & Concurrent Narration
 
-    /// Speaks `text` on loudspeaker/earbuds (or displays quiet subtitle briefly in `.publicSpace` without earbuds).
-    /// Returns `false` if interrupted (barge-in / cancellation), `true` when finished.
     @discardableResult
     public func speak(_ text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
-
-        // Cancel any prior concurrent narration before taking the speaker.
         backgroundSpeakTask?.cancel()
         backgroundSpeakTask = nil
         return await performSpeak(trimmed)
@@ -346,8 +335,12 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
                 let drained = await self.pcmPlayer.awaitPlaybackDrained()
                 let totalMs = max(1, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0).rounded()))
+                let pcmMs = totalBytes / 48
                 if drained && generation == self.interruptGeneration {
-                    FuguangLog.info("QwenTTS played (\(text.count) chars, ttfb=\(firstChunkMs ?? totalMs)ms, total=\(totalMs)ms)", category: .voice)
+                    let m = self.pcmPlayer.lastPlaybackMetrics()
+                    let rt = StreamingPCMPlayer.currentAudioRouteTelemetry()
+                    let snippet = String(text.prefix(45))
+                    FuguangLog.info("QwenTTS played (\(text.count)c, pcm=\(pcmMs)ms, ttfb=\(firstChunkMs ?? totalMs)ms, total=\(totalMs)ms, route=\(rt.port), sysVol=\(String(format: "%.2f", rt.sysVol)), gain=\(String(format: "%.2f", m.gain))x, rms=\(String(format: "%.3f", m.peakRMS)), max=\(String(format: "%.3f", m.maxAbs))) \"\(snippet)\"", category: .voice)
                     return .completed
                 }
                 return .interrupted
@@ -447,7 +440,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     public func listenForReply(
         maxSeconds: Double = 12.0,
         silenceEndpointSeconds: Double = 1.4,
-        playChime: Bool = true
+        playChime: Bool = true,
+        noSpeechTimeoutSeconds: Double? = nil
     ) async -> (text: String?, timedOut: Bool, interrupted: Bool) {
         let generation = interruptGeneration
 
@@ -486,9 +480,16 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         state = .listening
         let safeMax = max(1.0, min(maxSeconds.isFinite ? maxSeconds : 12.0, 60.0))
         let safeSilence = max(0.5, min(silenceEndpointSeconds.isFinite ? silenceEndpointSeconds : 1.4, 5.0))
+        let safeNoSpeechTimeout = noSpeechTimeoutSeconds.map { max(1.0, min($0.isFinite ? $0 : 3.5, safeMax)) }
         let startedAt = ProcessInfo.processInfo.systemUptime
         var lastTranscript = ""
         var lastChangeAt = startedAt
+
+        func finishSTT(_ text: String?, timedOut: Bool, interrupted: Bool) -> (String?, Bool, Bool) {
+            let elapsedMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0).rounded()))
+            FuguangLog.info("STT exit: heard=\"\(text ?? "")\", timedOut=\(timedOut), interrupted=\(interrupted), elapsed=\(elapsedMs)ms", category: .voice)
+            return (text, timedOut, interrupted)
+        }
 
         while true {
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -498,7 +499,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
                 let partial = filterTailEcho(speechRecognizer.transcript)
                 speechRecognizer.cancelListening()
                 restoreAfterListening()
-                return (partial, false, true)
+                return finishSTT(partial, timedOut: false, interrupted: true)
             }
 
             let rawCurrent = speechRecognizer.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -512,26 +513,32 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
             if !speechRecognizer.isListening {
                 restoreAfterListening()
-                return (filteredCurrent.isEmpty ? nil : filteredCurrent, filteredCurrent.isEmpty, false)
+                return finishSTT(filteredCurrent.isEmpty ? nil : filteredCurrent, timedOut: filteredCurrent.isEmpty, interrupted: false)
             }
 
             if !filteredCurrent.isEmpty && (now - lastChangeAt) >= safeSilence {
                 let finalRaw = await speechRecognizer.stopListening()
                 restoreAfterListening()
                 let resolved = filterTailEcho(finalRaw) ?? (filteredCurrent.isEmpty ? nil : filteredCurrent)
-                return (resolved, resolved == nil, false)
+                return finishSTT(resolved, timedOut: resolved == nil, interrupted: false)
+            }
+
+            if let noSpeechLimit = safeNoSpeechTimeout, lastTranscript.isEmpty, (now - startedAt) >= noSpeechLimit {
+                speechRecognizer.cancelListening()
+                restoreAfterListening()
+                return finishSTT(nil, timedOut: true, interrupted: false)
             }
 
             if (now - startedAt) >= safeMax {
                 if filteredCurrent.isEmpty {
                     speechRecognizer.cancelListening()
                     restoreAfterListening()
-                    return (nil, true, false)
+                    return finishSTT(nil, timedOut: true, interrupted: false)
                 }
                 let finalRaw = await speechRecognizer.stopListening()
                 restoreAfterListening()
                 let resolved = filterTailEcho(finalRaw) ?? filteredCurrent
-                return (resolved, false, false)
+                return finishSTT(resolved, timedOut: false, interrupted: false)
             }
         }
     }

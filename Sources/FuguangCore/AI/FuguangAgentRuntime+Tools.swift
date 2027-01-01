@@ -87,6 +87,7 @@ extension FuguangAgentRuntime {
         await publishSnapshot()
 
         let frames = try await bridge.scanEnvironment(whileActingSpeech: speech)
+        Self.logScanEnvironment(keyframes: frames.count, speech: speech)
         await refreshContextIntoSnapshot()
         await publishSnapshot()
 
@@ -115,6 +116,7 @@ extension FuguangAgentRuntime {
         let yaw = min(max(args["yaw_delta_deg"]?.doubleValue ?? 0.0, -180.0), 180.0)
         let pitch = min(max(args["pitch_delta_deg"]?.doubleValue ?? 0.0, -45.0), 45.0)
         let speech = nonEmptyTrimmed(args["while_acting_speech"]?.stringValue)
+        Self.logMoveCamera(yaw: yaw, pitch: pitch, speech: speech)
 
         snapshot.phase = .movingCamera
         if ctx.role == .handheldPhotographer && !ctx.actuator.isGimbalConnected {
@@ -182,6 +184,7 @@ extension FuguangAgentRuntime {
         let trackingEnabled = args["tracking_enabled"]?.boolValue
         let framingMode = args["framing_mode"]?.stringValue.flatMap { GimbalFramingMode(tolerant: $0) }
 
+        Self.logConfigureCamera(zoom: clampedZoom, ev: clampedEV, lut: validLUT, wb: clampedWB, aspect: resolvedAspect)
         let note = try await bridge.configureCamera(
             zoomFactor: clampedZoom, evBias: clampedEV, wbKelvin: clampedWB,
             opticalIntent: intent, filmLUTID: validLUT, aspectRatio: resolvedAspect,
@@ -211,6 +214,7 @@ extension FuguangAgentRuntime {
         let effectiveMode: StudioLightMode = (requestedMode == .rearTorch && !ctx.isRearCamera) ? .screenRing : requestedMode
         let intensity = effectiveMode == .off ? 0.0 : min(max(args["intensity"]?.doubleValue ?? 0.65, 0.1), 1.0)
 
+        Self.logControlStudioLight(mode: effectiveMode, warmth: warmth, intensity: intensity)
         let previousLightMode = snapshot.studioLightMode
         let note = try await bridge.controlStudioLight(mode: effectiveMode, warmth: warmth, intensity: intensity)
         snapshot.studioLightMode = effectiveMode
@@ -247,6 +251,7 @@ extension FuguangAgentRuntime {
             return copy.clamped()
         }
         snapshot.shootPlan = plan
+        Self.logUpdateShootPlan(goal: plan.missionGoal, shotCount: plan.shots.count)
         await publishSnapshot()
 
         return ToolOutcome(json: compactJSON([
@@ -257,9 +262,22 @@ extension FuguangAgentRuntime {
 
     private func runSpeakAndDirect(callID: String, args: AgentJSONValue, generation gen: UInt64) async throws -> ToolOutcome {
         let speech = (args["speech"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.isNearDuplicateSpeech(speech, previous: lastSpokenDirectionText) {
+            consecutiveSpeakWithoutCaptureCount += 1
+            FuguangLog.warning(
+                "DUPLICATE_SPEECH_BLOCKED speak_and_direct(speech=\"\(Self.previewText(speech))\")",
+                category: .agent
+            )
+            return ToolOutcome(json: compactJSON([
+                "ok": false,
+                "duplicate_speech_blocked": true,
+                "instruction": "你刚才已经说过相同指令，系统已拦截复读！禁止再重复指挥，请立刻基于当前画面调用 capture_shot(countdown_from: 0) 抓拍，或换全新角度/直接 finish_shoot！"
+            ]))
+        }
         let expectReply = args["expect_reply"]?.boolValue ?? false
         let waitForReady = args["wait_for_ready"]?.boolValue ?? false
-        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 5.5, 3.0), 10.0)
+        let maxWait = min(max(args["max_wait_seconds"]?.doubleValue ?? 4.0, 2.0), 6.0)
+        Self.logSpeakAndDirectStart(speech: speech, waitForReady: waitForReady, maxWait: maxWait)
 
         snapshot.latestSubtitle = speech
         snapshot.phase = .speaking
@@ -268,31 +286,38 @@ extension FuguangAgentRuntime {
         let result = try await bridge.speakAndDirect(
             speech: speech, expectReply: expectReply, waitForReady: waitForReady, maxWaitSeconds: maxWait
         )
-        if let heard = result.heardReply {
-            snapshot.latestHeardText = heard
-            FuguangLog.info("Agent heard(len=\(heard.count)): \"\(String(heard.prefix(24)))\"", category: .agent)
+        if !speech.isEmpty {
+            lastSpokenDirectionText = speech
+            consecutiveSpeakWithoutCaptureCount += 1
         }
+        if let heard = result.heardReply { snapshot.latestHeardText = heard }
         if isActive(gen) { await publishSnapshot() }
 
         var visualParts: [DeepSeekContentPart] = []
         var visualSummary: String?
+        var frameKB: Int?
         if let frame = result.latestFrameJPEG, !frame.isEmpty {
             let reason = result.triggerReason ?? "ready"
             let (part, kb) = makeAgentFastImagePart(frame)
-            FuguangLog.info("Agent wait_for_ready(\(reason)) attached \(kb)KB frame", category: .agent)
+            frameKB = kb
             visualParts = [
-                .text("[来自 tool_call \(callID) · speak_and_direct(wait_for_ready) · 触发：\(reason)]"),
+                .text("[来自 tool_call \(callID) · speak_and_direct(wait_for_ready) · 触发：\(reason) · 用户已摆好姿势，请看最新画面：若姿态大致到位请直接调用 capture_shot(countdown_from: 0) 瞬拍，严禁重复指挥同一动作！]"),
                 part
             ]
             visualSummary = "等待就绪后画面（\(reason)）"
         }
 
+        let antiLoopWarned = consecutiveSpeakWithoutCaptureCount >= 2
+        Self.logSpeakAndDirectResult(waitForReady: waitForReady, result: result, frameKB: frameKB, antiLoopWarned: antiLoopWarned)
         var response: [String: AgentJSONValue] = [
             "ok": true, "spoken": .string(speech),
             "interrupted": .bool(result.interrupted), "timed_out": .bool(result.timedOut)
         ]
         if let heard = result.heardReply { response["heard_reply"] = .string(heard) }
         if let trigger = result.triggerReason { response["trigger_reason"] = .string(trigger) }
+        if antiLoopWarned {
+            response["anti_loop_warning"] = "你已连续指挥 2 轮未按快门！下一轮必须调用 capture_shot(countdown_from: 0) 抓拍或 finish_shoot，严禁继续光说不拍！"
+        }
         return ToolOutcome(json: compactJSON(response), visualParts: visualParts, visualSummary: visualSummary)
     }
 
@@ -335,6 +360,8 @@ extension FuguangAgentRuntime {
 
         let shot = outcome.shot
         lastCapturedShotID = shot.shotID
+        lastSpokenDirectionText = ""
+        consecutiveSpeakWithoutCaptureCount = 0
         snapshot.capturedShots.append(shot)
         if let plan = snapshot.shootPlan {
             snapshot.shootPlan = plan.recordingCapture(shotID: shot.shotID, planShotID: shot.planShotID ?? resolvedPlanID)
@@ -343,14 +370,16 @@ extension FuguangAgentRuntime {
         await bridge.playImmediatePostShutterComfort()
 
         var parts: [DeepSeekContentPart] = []
+        var encodedKB = 0
         if !outcome.inspectionJPEG.isEmpty {
             let (part, kb) = makeAgentFastImagePart(outcome.inspectionJPEG)
-            FuguangLog.info("Agent capture_shot \(shot.shotID) encoded \(kb)KB inspection frame", category: .agent)
+            encodedKB = kb
             parts = [
                 .text("[来自 tool_call \(callID) · capture_shot · shot_id=\(shot.shotID) · 请严格诚实审片并调用 mark_shot_verdict]"),
                 part
             ]
         }
+        Self.logCaptureShot(style: style, countdown: countdown, preSpeech: preSpeech, shotID: shot.shotID, sizeKB: encodedKB)
 
         let attemptsNow = (shot.planShotID ?? resolvedPlanID).flatMap { snapshot.shootPlan?.shot(withID: $0)?.attempts } ?? 1
         return ToolOutcome(
@@ -373,6 +402,15 @@ extension FuguangAgentRuntime {
         guard let shotID = candidateID,
               let idx = snapshot.capturedShots.firstIndex(where: { $0.shotID == shotID }) else {
             return ToolOutcome(json: compactJSON(["ok": false, "error": "未找到对应 shot_id，请使用 capture_shot 返回的 shot_id。"]))
+        }
+        if snapshot.capturedShots[idx].verdictPassed != nil {
+            FuguangLog.warning("ALREADY_VERDICTED_BLOCKED mark_shot_verdict(shot=\(Self.shortShotID(shotID)))", category: .agent)
+            return ToolOutcome(json: compactJSON([
+                "ok": false,
+                "already_verdicted": true,
+                "shot_id": .string(shotID),
+                "next_action": "该张已评完！严禁再次对同一 shot_id 调用 mark_shot_verdict，请立刻推进下一张拍摄（configure_camera + speak_and_direct 或 capture_shot）或调用 finish_shoot！"
+            ]))
         }
 
         var passed = args["passed"]?.boolValue ?? false
@@ -409,6 +447,9 @@ extension FuguangAgentRuntime {
             liveVisuals[lastIdx].summary += "（\(passed ? "通过" : "重拍")：\(critique)）"
         }
 
+        Self.logMarkShotVerdict(
+            shotID: shotID, passed: passed, score: rawScore, issues: Array(issues), spokenFeedback: spokenFeedback
+        )
         if !spokenFeedback.isEmpty {
             snapshot.latestSubtitle = spokenFeedback
             snapshot.phase = .speaking
@@ -423,7 +464,8 @@ extension FuguangAgentRuntime {
             "capped_at_max_attempts": .bool(cappedToBest),
             "plan_progress": .string(snapshot.shootPlan?.progressText ?? "无计划"),
             "all_passed": .bool(snapshot.shootPlan?.isComplete ?? false),
-            "next_shot_id": snapshot.shootPlan?.activeShot.map { .string($0.id) } ?? .null
+            "next_shot_id": snapshot.shootPlan?.activeShot.map { .string($0.id) } ?? .null,
+            "next_action": "点评已播报完毕，严禁再对同一 shot_id 调用 mark_shot_verdict。请立刻推进下一张升级画面或 finish_shoot！"
         ]))
     }
 
@@ -437,6 +479,7 @@ extension FuguangAgentRuntime {
         if curated.isEmpty { curated = snapshot.passedShots.map(\.shotID) }
         if curated.isEmpty, let last = snapshot.capturedShots.last { curated = [last.shotID] }
 
+        Self.logFinishShoot(topCount: curated.count, summary: summary)
         _ = try? await bridge.controlStudioLight(mode: .off, warmth: snapshot.studioLightWarmth, intensity: 0.0)
         snapshot.studioLightMode = .off
         snapshot.studioLightIntensity = 0.0
@@ -513,6 +556,8 @@ extension FuguangAgentRuntime {
 
         let shot = outcome.shot
         lastCapturedShotID = shot.shotID
+        lastSpokenDirectionText = ""
+        consecutiveSpeakWithoutCaptureCount = 0
         snapshot.capturedShots.append(shot)
         if let plan = snapshot.shootPlan {
             snapshot.shootPlan = plan.recordingCapture(shotID: shot.shotID, planShotID: shot.planShotID ?? resolvedPlanID)
@@ -619,29 +664,6 @@ extension FuguangAgentRuntime {
             return (.imageURL(DeepSeekImageURL(url: fast.dataURI, detail: .low)), max(1, fast.jpegData.count / 1024))
         }
         return (.imageURL(DeepSeekImageURL(url: "data:image/jpeg;base64,\(rawData.base64EncodedString())", detail: .low)), max(1, rawData.count / 1024))
-    }
-
-    internal static func formatLookSummary(zoom: Double?, evBias: Double?, lutID: String?) -> String? {
-        var parts: [String] = []
-        if let zoom, abs(zoom - 1.0) >= 0.15 {
-            let zLabel = abs(zoom - zoom.rounded()) < 0.05 ? "\(Int(zoom.rounded()))×" : String(format: "%.1f×", zoom)
-            parts.append("\(zLabel) 人像")
-        }
-        if let lutID, !lutID.isEmpty {
-            let lutName: String? = switch lutID {
-            case "kodak_portra_400": "柯达暖调"
-            case "fuji_classic_chrome": "富士经典"
-            case "ricoh_positive": "理光街拍"
-            case "cinestill_800t": "电影霓虹"
-            case "leica_monochrom": "高级黑白"
-            default: lutID.hasPrefix("dna_") ? "专属胶片" : nil
-            }
-            if let lutName { parts.append(lutName) }
-        }
-        if let evBias, abs(evBias) >= 0.15 {
-            parts.append(evBias < 0 ? String(format: "柔压高光 %.1f", evBias) : String(format: "提亮 +%.1f", evBias))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     internal static func derivedHumanDirection(yawDeltaDeg: Double, pitchDeltaDeg: Double) -> FramingDirection? {

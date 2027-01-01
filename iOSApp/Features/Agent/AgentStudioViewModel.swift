@@ -296,6 +296,10 @@ public final class AgentStudioViewModel: ObservableObject {
             bridge.clearSessionShotCache()
         }
 
+        FuguangLog.info(
+            "User startShoot (intent=\(idleShootIntent.rawValue), rear=\(isRearCamera), provider=\(settings.agentBrainProvider.rawValue), voice=\(settings.qwenVoice))",
+            category: .agent
+        )
         bridge.roleOverride = roleOverride
         bridge.environmentPolicy = environmentPolicy
         await settings.syncClient(deepSeekClient)
@@ -333,6 +337,7 @@ public final class AgentStudioViewModel: ObservableObject {
     /// and hands the `448px` photo straight to `qwen3-vl-plus` for honest review & next-shot direction.
     public func triggerHeroCapture() async {
         noteUserInteraction()
+        FuguangLog.info("User tapped shutter orb (phase=\(String(describing: snapshot.phase)))", category: .agent)
         bargeInTask?.cancel()
         isListeningForBargeIn = false
         voiceDirector.interrupt()
@@ -360,6 +365,7 @@ public final class AgentStudioViewModel: ObservableObject {
     /// all captured shots, and opens Summary immediately (or resets to idle if 0 shots).
     public func wrapUpAndOpenSummary() async {
         noteUserInteraction()
+        FuguangLog.info("User tapped wrapUp (shots=\(snapshot.capturedCount))", category: .agent)
         bargeInTask?.cancel()
         isListeningForBargeIn = false
         voiceDirector.interrupt()
@@ -390,14 +396,40 @@ public final class AgentStudioViewModel: ObservableObject {
         isSummaryPresented = true
     }
 
-    /// Instant `< 20ms` barge-in: cancels `QwenTTS` stream & flushes `StreamingPCMPlayer`, opens live STT,
-    /// and feeds spoken guidance directly into `FuguangAgentRuntime`.
+    /// Instant `< 20ms` barge-in (or immediate tap-to-finish when already listening):
+    /// cancels `QwenTTS` stream & flushes `StreamingPCMPlayer`, opens live STT with a `3.5s`
+    /// no-speech timeout, and feeds spoken guidance directly into `FuguangAgentRuntime`.
     public func triggerBargeInVoice() {
         noteUserInteraction()
+
+        let wasListening = isListeningForBargeIn || (snapshot.phase == .listening && voiceDirector.speechRecognizer.isListening)
+        let wasRunning = snapshot.isRunning
+        FuguangLog.info("User barge-in tap (wasListening=\(wasListening), wasRunning=\(wasRunning))", category: .agent)
+
+        if wasListening {
+            if voiceDirector.speechRecognizer.isListening {
+                Task { @MainActor [weak self] in
+                    _ = await self?.voiceDirector.speechRecognizer.stopListening()
+                }
+            } else {
+                bargeInTask?.cancel()
+                voiceDirector.interrupt()
+                isListeningForBargeIn = false
+                if hasPausedSessionToResume && !isSummaryPresented && snapshot.phase == .paused {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.hasPausedSessionToResume = false
+                        await self.runtime.resume()
+                    }
+                }
+            }
+            return
+        }
+
         bargeInTask?.cancel()
         voiceDirector.interrupt()
 
-        let wasRunning = snapshot.isRunning
+        let startedAt = ProcessInfo.processInfo.systemUptime
         bargeInTask = Task { @MainActor [weak self] in
             guard let self else { return }
             if wasRunning {
@@ -410,9 +442,15 @@ public final class AgentStudioViewModel: ObservableObject {
             defer { self.isListeningForBargeIn = false }
 
             let result = await self.voiceDirector.listenForReply(
-                maxSeconds: 8.0,
-                silenceEndpointSeconds: 1.2,
-                playChime: true
+                maxSeconds: 7.0,
+                silenceEndpointSeconds: 1.0,
+                playChime: true,
+                noSpeechTimeoutSeconds: 3.5
+            )
+            let elapsedMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0).rounded()))
+            FuguangLog.info(
+                "Barge-in end (heard=\"\(result.text ?? "")\", timedOut=\(result.timedOut), elapsed=\(elapsedMs)ms)",
+                category: .agent
             )
             guard !Task.isCancelled else { return }
             if let text = result.text, !text.isEmpty {
@@ -427,6 +465,7 @@ public final class AgentStudioViewModel: ObservableObject {
 
     public func sendQuickUtterance(_ text: String) async {
         noteUserInteraction()
+        FuguangLog.info("User quick utterance: \"\(text)\"", category: .agent)
         bargeInTask?.cancel()
         isListeningForBargeIn = false
         voiceDirector.interrupt()

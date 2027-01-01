@@ -51,36 +51,36 @@ public enum DiagnosticsAndHardwareMathTestSuite {
             try assertFalse(prefixedExport.contains("vv4.0.18"))
         }
 
-        runner.run("DiagnosticsTests.fuguangLogRingBufferCapsAt200EntriesAndFormatsExport") {
+        runner.run("DiagnosticsTests.fuguangLogRingBufferCapsAt500EntriesAndFormatsExport") {
             FuguangLog.clearBuffer()
             defer { FuguangLog.clearBuffer() }
 
             let emptyExport = FuguangLog.exportDiagnosticsText()
-            try assertTrue(emptyExport.contains("Entries: 0/200"))
+            try assertTrue(emptyExport.contains("Entries: 0/500"))
             try assertTrue(emptyExport.contains("(no log entries)"))
 
-            for idx in 1...255 {
+            for idx in 1...555 {
                 FuguangLog.info("event-\(idx)", category: .agent)
             }
 
             let all = FuguangLog.recentEntries()
             try assertEqual(all.count, FuguangLog.maxBufferedEntries)
-            try assertEqual(all.count, 200)
+            try assertEqual(all.count, 500)
             try assertTrue(all.first?.contains("event-56") == true)
-            try assertTrue(all.last?.contains("event-255") == true)
+            try assertTrue(all.last?.contains("event-555") == true)
             try assertTrue(all.last?.contains("[INFO] [agent]") == true)
 
             let lastFive = FuguangLog.recentEntries(limit: 5)
             try assertEqual(lastFive.count, 5)
-            try assertTrue(lastFive.first?.contains("event-251") == true)
-            try assertTrue(lastFive.last?.contains("event-255") == true)
+            try assertTrue(lastFive.first?.contains("event-551") == true)
+            try assertTrue(lastFive.last?.contains("event-555") == true)
             try assertTrue(FuguangLog.recentEntries(limit: 0).isEmpty)
 
             let exportText = FuguangLog.exportDiagnosticsText(appVersion: "4.0.3")
             try assertTrue(exportText.contains("=== Fuguang Diagnostics (v4.0.3) ==="))
-            try assertTrue(exportText.contains("Entries: 200/200"))
+            try assertTrue(exportText.contains("Entries: 500/500"))
             try assertTrue(exportText.contains("event-56"))
-            try assertTrue(exportText.contains("event-255"))
+            try assertTrue(exportText.contains("event-555"))
             try assertFalse(exportText.contains("event-55\n"))
 
             FuguangLog.clearBuffer()
@@ -95,7 +95,7 @@ public enum DiagnosticsAndHardwareMathTestSuite {
             await withTaskGroup(of: Void.self) { group in
                 for worker in 0..<12 {
                     group.addTask {
-                        for step in 0..<30 {
+                        for step in 0..<50 {
                             let category = categories[(worker + step) % categories.count]
                             FuguangLog.info(
                                 "worker-\(worker)-step-\(step) token=sk-concurrent_secret_\(worker)_\(step)",
@@ -107,7 +107,8 @@ public enum DiagnosticsAndHardwareMathTestSuite {
             }
 
             let entries = FuguangLog.recentEntries()
-            try assertEqual(entries.count, 200)
+            try assertEqual(entries.count, FuguangLog.maxBufferedEntries)
+            try assertEqual(entries.count, 500)
             for entry in entries {
                 try assertFalse(entry.contains("concurrent_secret"))
                 try assertTrue(entry.contains("sk-***REDACTED***"))

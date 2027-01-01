@@ -267,29 +267,35 @@ internal struct SpeechMicLevelLeaf: View {
 internal struct StudioVoiceListeningLeaf: View {
     @ObservedObject var voiceDirector: FuguangVoiceDirector
     let accent: Color
+    let onTapToFinish: () -> Void
 
     var body: some View {
         let transcript = voiceDirector.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        HStack(spacing: 8) {
-            Image(systemName: "waveform")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(accent)
+        Button(action: onTapToFinish) {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
 
-            SpeechMicLevelLeaf(
-                speechRecognizer: voiceDirector.speechRecognizer,
-                tint: accent
-            )
+                SpeechMicLevelLeaf(
+                    speechRecognizer: voiceDirector.speechRecognizer,
+                    tint: accent
+                )
 
-            Text(transcript.isEmpty ? "正在听你说…" : "你：\(transcript)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(FuguangColor.ivoryShutter)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+                Text(transcript.isEmpty ? "正在听你说… 点此结束" : "你：\(transcript)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(FuguangColor.ivoryShutter)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .fuguangGlassCapsule(accent: accent, strokeWidth: FuguangMetric.hairline)
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: 36)
-        .fuguangGlassCapsule(accent: accent, strokeWidth: FuguangMetric.hairline)
+        .buttonStyle(FuguangTactileButtonStyle())
         .padding(.horizontal, 24)
+        .accessibilityLabel("结束语音输入并发送")
     }
 }
