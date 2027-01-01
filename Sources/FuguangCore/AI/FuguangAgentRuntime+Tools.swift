@@ -592,61 +592,6 @@ extension FuguangAgentRuntime {
         launchLoop()
     }
 
-    /// Syncs persisted Apple Photos `phAssetLocalID`s and edited Quick Film Look recipes back into the runtime snapshot.
-    public func markShotsSaved(
-        savedIDs: [String: String],
-        updatedRecipes: [String: ColorRecipe] = [:]
-    ) async {
-        var didChange = false
-        for idx in snapshot.capturedShots.indices {
-            let sid = snapshot.capturedShots[idx].shotID
-            if let assetID = savedIDs[sid], !assetID.isEmpty {
-                snapshot.capturedShots[idx].phAssetLocalID = assetID
-                didChange = true
-            }
-            if let recipe = updatedRecipes[sid] {
-                snapshot.capturedShots[idx].recipe = recipe
-                didChange = true
-            }
-        }
-        if didChange {
-            await publishSnapshot()
-        }
-    }
-
-    /// Refreshes lens/hardware context after the user flips front/rear camera mid-session and feeds a fresh ~25KB frame.
-    public func notifyCameraContextChanged() async {
-        await refreshContextIntoSnapshot()
-        await publishSnapshot()
-        guard !messages.isEmpty, !isPaused, !isCapturingShutter else { return }
-
-        let startGen = generationID
-        let ctx = await bridge.currentShootingContext()
-        let (_, capabilities) = await bridge.currentTelemetryAndCapabilities()
-        let stops = capabilities.availableZoomFactors.map { z in
-            abs(z - z.rounded()) < 0.05 ? "\(Int(z.rounded()))x" : String(format: "%.1fx", z)
-        }.joined(separator: "/")
-        let lensDesc = ctx.isRearCamera ? "后置主摄" : "前置镜头"
-
-        var parts: [DeepSeekContentPart] = []
-        if let obs = try? await bridge.observeScene(highRes: false), !obs.jpegData.isEmpty {
-            let (part, kb) = makeAgentFastImagePart(obs.jpegData)
-            FuguangLog.info("Camera flipped to \(lensDesc) (stops: \(stops), frame: \(kb)KB)", category: .agent)
-            parts = [part]
-        }
-
-        guard !messages.isEmpty, !isPaused, !isCapturingShutter, generationID == startGen else { return }
-        let flipGen = await cancelActiveRun(interruptHardware: true)
-        guard !isPaused, generationID == flipGen else { return }
-        sealOrphanToolCalls(status: "camera_context_changed")
-        await appendBatchedVisualObservation(
-            parts: parts,
-            summaries: ["切换为\(lensDesc)（可用变焦：\(stops)）"]
-        )
-        nextStepNeedsThinking = false
-        launchLoop()
-    }
-
     // MARK: - Helpers
 
     private func nonEmptyTrimmed(_ raw: String?) -> String? {
@@ -661,18 +606,6 @@ extension FuguangAgentRuntime {
             return fallback
         }
         return decoded
-    }
-
-    /// Passthrough already-compact bridge JPEGs (`<= 45KB`) to avoid double-encoding; compresses larger frames to `448px/0.55`.
-    internal func makeAgentFastImagePart(_ rawData: Data) -> (part: DeepSeekContentPart, sizeKB: Int) {
-        if rawData.count <= 45_000,
-           let passthrough = try? ImageEncoder.encodeOrPassthroughJPEG(imageData: rawData, preset: .agentFast) {
-            return (.imageURL(DeepSeekImageURL(url: passthrough.dataURI, detail: .low)), max(1, passthrough.jpegData.count / 1024))
-        }
-        if let fast = try? ImageEncoder.encode(imageData: rawData, preset: .agentFast) {
-            return (.imageURL(DeepSeekImageURL(url: fast.dataURI, detail: .low)), max(1, fast.jpegData.count / 1024))
-        }
-        return (.imageURL(DeepSeekImageURL(url: "data:image/jpeg;base64,\(rawData.base64EncodedString())", detail: .low)), max(1, rawData.count / 1024))
     }
 
     internal static func derivedHumanDirection(yawDeltaDeg: Double, pitchDeltaDeg: Double) -> FramingDirection? {

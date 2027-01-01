@@ -555,6 +555,8 @@ public final class FuguangAgentHardwareBridge: AgentHardwareBridge {
     public func interruptSpeechAndWait() async {
         interruptGeneration &+= 1
         voiceDirector.interrupt()
+        // Keep always-on passive mic alive across barge-ins so user can interrupt again during the next turn!
+        voiceDirector.resumeAlwaysOnListeningIfEligible()
     }
 
     public func onSnapshotUpdated(_ snapshot: AgentSessionSnapshot) async {

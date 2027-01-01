@@ -367,7 +367,7 @@ public actor FuguangAgentRuntime {
             do {
                 turn = try await client.runAgentToolStep(
                     messages: messages,
-                    tools: AgentPromptBuilder.allToolDefinitions,
+                    tools: activeToolsForCurrentState(),
                     enableThinking: nextStepNeedsThinking,
                     maxTokens: config.maxTokensPerStep
                 )

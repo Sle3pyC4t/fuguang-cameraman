@@ -47,6 +47,7 @@ public final class AgentStudioViewModel: ObservableObject {
                 // Ironclad VETO-2 guard: NEVER leak live voice or mic audio over the Summary Gallery!
                 bargeInTask?.cancel()
                 isListeningForBargeIn = false
+                voiceDirector.setAlwaysOnListeningEnabled(false)
                 voiceDirector.interrupt()
                 restoreScreenBrightnessIfNeeded()
                 if snapshot.isRunning {
@@ -130,6 +131,22 @@ public final class AgentStudioViewModel: ObservableObject {
             }
         }
 
+        voiceDirector.onPassiveUserSpeech = { [weak self] text in
+            guard let self,
+                  self.isStudioModeActive,
+                  self.isSceneActive,
+                  !self.isSummaryPresented,
+                  !self.isListeningForBargeIn,
+                  self.snapshot.isRunning else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            self.noteUserInteraction()
+            FuguangLog.info("Always-on mic barge-in: \"\(trimmed)\"", category: .agent)
+            Task { @MainActor [weak self] in
+                await self?.runtime.injectUserUtterance(trimmed)
+            }
+        }
+
         dockKit.onAccessoryCameraFlipPressed = { [weak self] in
             guard let self, self.isStudioModeActive else { return }
             Task { @MainActor in
@@ -200,6 +217,7 @@ public final class AgentStudioViewModel: ObservableObject {
         visibleToolToast = nil
         recentCapturePopShot = nil
         lastDisplayedToolToast = nil
+        voiceDirector.setAlwaysOnListeningEnabled(false)
         voiceDirector.interrupt()
         await runtime.stop()
         await bridge.exitStudioSession()
@@ -215,6 +233,7 @@ public final class AgentStudioViewModel: ObservableObject {
             bargeInTask?.cancel()
             isListeningForBargeIn = false
             restoreScreenBrightnessIfNeeded()
+            voiceDirector.setAlwaysOnListeningEnabled(false)
             if snapshot.isRunning {
                 hasPausedSessionToResume = true
                 await runtime.pause()
@@ -234,6 +253,7 @@ public final class AgentStudioViewModel: ObservableObject {
         guard isStudioModeActive else { return }
         if isPresented {
             restoreScreenBrightnessIfNeeded()
+            voiceDirector.setAlwaysOnListeningEnabled(false)
             voiceDirector.interrupt()
             if snapshot.isRunning {
                 await togglePauseResume()
@@ -306,6 +326,7 @@ public final class AgentStudioViewModel: ObservableObject {
         syncVoiceDirectorCloudTTS()
         bridge.enterStudioSession(useRealtimeAudio: false)
         bridge.refreshThermalProfileForCurrentLens()
+        voiceDirector.setAlwaysOnListeningEnabled(true)
         await runtime.startSession(initialGoal: goal, preserveSessionState: preserveSessionState)
         scheduleBlindRearDimTimerIfNeeded()
     }
@@ -315,6 +336,7 @@ public final class AgentStudioViewModel: ObservableObject {
         if snapshot.isRunning {
             bargeInTask?.cancel()
             isListeningForBargeIn = false
+            voiceDirector.setAlwaysOnListeningEnabled(false)
             voiceDirector.interrupt()
             await runtime.pause()
             hasPausedSessionToResume = true
@@ -329,6 +351,7 @@ public final class AgentStudioViewModel: ObservableObject {
         await settings.syncClient(deepSeekClient)
         syncVoiceDirectorCloudTTS()
         bridge.enterStudioSession(useRealtimeAudio: false)
+        voiceDirector.setAlwaysOnListeningEnabled(true)
         await runtime.resume()
         scheduleBlindRearDimTimerIfNeeded()
     }
@@ -352,6 +375,7 @@ public final class AgentStudioViewModel: ObservableObject {
         noteUserInteraction()
         bargeInTask?.cancel()
         isListeningForBargeIn = false
+        voiceDirector.setAlwaysOnListeningEnabled(false)
         voiceDirector.interrupt()
         restoreScreenBrightnessIfNeeded()
         if snapshot.isRunning {
@@ -368,6 +392,7 @@ public final class AgentStudioViewModel: ObservableObject {
         FuguangLog.info("User tapped wrapUp (shots=\(snapshot.capturedCount))", category: .agent)
         bargeInTask?.cancel()
         isListeningForBargeIn = false
+        voiceDirector.setAlwaysOnListeningEnabled(false)
         voiceDirector.interrupt()
         restoreScreenBrightnessIfNeeded()
         hasPausedSessionToResume = false
@@ -482,6 +507,7 @@ public final class AgentStudioViewModel: ObservableObject {
         await settings.syncClient(deepSeekClient)
         syncVoiceDirectorCloudTTS()
         bridge.enterStudioSession(useRealtimeAudio: false)
+        voiceDirector.setAlwaysOnListeningEnabled(true)
         let hasHistory = !(await runtime.conversationMessages.isEmpty)
         if hasHistory {
             await runtime.continueRetake(instruction: instruction)
@@ -507,6 +533,7 @@ public final class AgentStudioViewModel: ObservableObject {
         recentCapturePopShot = nil
         lastDisplayedToolToast = nil
         previousCapturedCount = 0
+        voiceDirector.setAlwaysOnListeningEnabled(false)
         voiceDirector.interrupt()
         await runtime.stop()
         bridge.clearSessionShotCache()

@@ -3,7 +3,6 @@ import CoreGraphics
 @preconcurrency import CoreImage
 import Foundation
 import FuguangCore
-import Vision
 
 extension FuguangAgentHardwareBridge {
 
@@ -61,12 +60,23 @@ extension FuguangAgentHardwareBridge {
             emitTransientSnapshot { snapshot in
                 snapshot.phase = .listening
             }
-            let listenSeconds = min(max(maxWaitSeconds.isFinite && maxWaitSeconds > 0 ? maxWaitSeconds : 12.0, 3.0), 25.0)
-            let reply = await voiceDirector.listenForReply(
-                maxSeconds: listenSeconds,
-                silenceEndpointSeconds: 1.4,
-                playChime: true
-            )
+            let reply: (text: String?, timedOut: Bool, interrupted: Bool)
+            if maxWaitSeconds.isFinite && maxWaitSeconds > 0 && maxWaitSeconds <= 3.0 {
+                // Quick post-critique listen: exit cleanly in ~2.2s if silent, but give speaking users up to 6.0s!
+                reply = await voiceDirector.listenForReply(
+                    maxSeconds: 6.0,
+                    silenceEndpointSeconds: 0.9,
+                    playChime: false,
+                    noSpeechTimeoutSeconds: max(2.0, maxWaitSeconds)
+                )
+            } else {
+                let listenSeconds = min(max(maxWaitSeconds.isFinite && maxWaitSeconds > 0 ? maxWaitSeconds : 12.0, 3.0), 25.0)
+                reply = await voiceDirector.listenForReply(
+                    maxSeconds: listenSeconds,
+                    silenceEndpointSeconds: 1.4,
+                    playChime: true
+                )
+            }
             return AgentSpeakResult(
                 heardReply: reply.text,
                 interrupted: reply.interrupted || generation != interruptGeneration,
@@ -168,12 +178,11 @@ extension FuguangAgentHardwareBridge {
             }
         }
 
-        // 3. Fire physical shutter immediately (HEIF-only for multi-frame bursts to prevent 3x75MB ProRAW OOM!).
+        // 3. Fire crisp single-frame physical shutter immediately (~0.5s vs 5.0s multi-frame burst).
+        _ = style
         let previousFormat = cameraEngine.captureFormat
         let desiredFormat: CapturePhotoFormat
-        if style.isMultiFrameBurst {
-            desiredFormat = .heif
-        } else if saveRAW {
+        if saveRAW {
             desiredFormat = cameraEngine.capabilities.supportsProRAW ? .proRAW : .raw
         } else {
             desiredFormat = .heif
@@ -190,19 +199,7 @@ extension FuguangAgentHardwareBridge {
 
         let winningPhoto: CapturedPhoto
         do {
-            if style.isMultiFrameBurst {
-                let burstFrames = try await cameraEngine.captureBurst(count: 3, intervalSeconds: 0.16)
-                if let best = await Self.selectBestCandidFrame(from: burstFrames) {
-                    winningPhoto = best
-                } else {
-                    cameraEngine.clearBurstBuffer()
-                    throw CameraEngineError.previewFrameUnavailable
-                }
-                // Immediately drop all other burst frames from memory.
-                cameraEngine.clearBurstBuffer()
-            } else {
-                winningPhoto = try await cameraEngine.capturePhoto()
-            }
+            winningPhoto = try await cameraEngine.capturePhoto()
         } catch {
             if savedTorchLevel > 0.01 && isStudioActive
                 && activeStudioLightMode == .rearTorch && cameraEngine.cameraPosition == .back {
@@ -258,6 +255,15 @@ extension FuguangAgentHardwareBridge {
         let postSpeechPixels = await cameraEngine.capturePreviewGrayscale16x16()
         let baselinePixels = preSpeechBaselinePixels ?? postSpeechPixels
 
+        // Pause always-on passive mic while wait_for_ready owns speechRecognizer, and resume it cleanly on exit!
+        voiceDirector.setExplicitMicOwnerActive(true)
+        var shouldResumePassiveOnExit = true
+        defer {
+            if shouldResumePassiveOnExit {
+                voiceDirector.setExplicitMicOwnerActive(false)
+            }
+        }
+
         // Drain any concurrent TTS and pause StreamingPCMPlayer's AVAudioEngine BEFORE opening mic (`P0-CAM-2`).
         await voiceDirector.prepareForMicrophoneCapture()
         // Acoustic guard before opening low-power verbal readiness mic.
@@ -280,11 +286,15 @@ extension FuguangAgentHardwareBridge {
                 recognizer.cancelListening()
             }
             voiceDirector.restoreSpeakerRouteAfterListening()
+            shouldResumePassiveOnExit = false
+            voiceDirector.setExplicitMicOwnerActive(false)
         }
 
         let waitLoopStartedAt = ProcessInfo.processInfo.systemUptime
         var lastSpeech = ""
         var lastSpeechChangeAt = waitLoopStartedAt
+        var peakMicLevel: Float = 0.0
+        var lastVoiceActivityAt: TimeInterval = 0.0
         var sceneChanged = false
         var lastSceneChangeAt = waitLoopStartedAt
         var steadySince = waitLoopStartedAt
@@ -308,8 +318,12 @@ extension FuguangAgentHardwareBridge {
                 break
             }
 
-            // A. Verbal readiness check ("好了/可以了/开始" or settled user sentence) with tail-echo filtering.
+            // A. Verbal readiness & live voice-activity tracking (NEVER cut off a speaking user!).
             if micActive {
+                let lvl = recognizer.audioLevel
+                if lvl > peakMicLevel { peakMicLevel = lvl }
+                if lvl > 0.12 { lastVoiceActivityAt = now }
+
                 let currentText = voiceDirector.sanitizeHeardTranscript(recognizer.transcript) ?? ""
                 if !currentText.isEmpty {
                     if currentText != lastSpeech {
@@ -328,6 +342,9 @@ extension FuguangAgentHardwareBridge {
                     }
                 }
             }
+
+            let userIsSpeaking = micActive
+                && (!lastSpeech.isEmpty || (lastVoiceActivityAt > waitLoopStartedAt && (now - lastVoiceActivityAt) < 1.2))
 
             // B. Off-main 16×16 pixel-diff vs pre-speech baseline (>0.055) + steady hold (0.9s pose_settled / 2.2s user_held_steady).
             let curPixels = await cameraEngine.capturePreviewGrayscale16x16()
@@ -375,20 +392,37 @@ extension FuguangAgentHardwareBridge {
             lastLuma = curLuma
             lastAttitude = curAttitude
 
-            if sceneChanged && (now - lastSceneChangeAt) >= 0.9 {
-                triggerReason = "pose_settled"
+            // Never early-exit on visual settle or normal timeout while the user is actively speaking!
+            if !userIsSpeaking {
+                if sceneChanged && (now - lastSceneChangeAt) >= 0.9 {
+                    triggerReason = "pose_settled"
+                    break
+                }
+                if (now - steadySince) >= 2.2 {
+                    triggerReason = "user_held_steady"
+                    break
+                }
+                if (now - waitLoopStartedAt) >= maxWaitSeconds {
+                    triggerReason = "timeout"
+                    break
+                }
+            } else if (now - waitLoopStartedAt) >= (maxWaitSeconds + 4.0) {
+                if heardReply == nil && !lastSpeech.isEmpty {
+                    heardReply = lastSpeech
+                    triggerReason = "user_verbal_ready"
+                } else {
+                    triggerReason = "timeout"
+                }
                 break
             }
+        }
 
-            if (now - steadySince) >= 2.2 {
-                triggerReason = "user_held_steady"
-                break
-            }
-
-            if (now - waitLoopStartedAt) >= maxWaitSeconds {
-                triggerReason = "timeout"
-                break
-            }
+        let wasMicActive = micActive
+        let rawHeardSnapshot = recognizer.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if heardReply == nil, !wasInterrupted,
+           let trailing = voiceDirector.sanitizeHeardTranscript(rawHeardSnapshot), !trailing.isEmpty {
+            heardReply = trailing
+            triggerReason = "user_verbal_ready"
         }
 
         if micActive && recognizer.isListening {
@@ -398,7 +432,7 @@ extension FuguangAgentHardwareBridge {
 
         let waitElapsedMs = max(0, Int(((ProcessInfo.processInfo.systemUptime - waitLoopStartedAt) * 1000.0).rounded()))
         FuguangLog.info(
-            "wait_for_ready exit: reason=\(triggerReason), elapsed=\(waitElapsedMs)ms, sceneChanged=\(sceneChanged), maxBaseDiff=\(String(format: "%.3f", maxBaseDiff)), maxStepDiff=\(String(format: "%.3f", maxStepDiff)), heard=\"\(heardReply ?? "")\"",
+            "wait_for_ready exit: reason=\(triggerReason), elapsed=\(waitElapsedMs)ms, micActive=\(wasMicActive), peakMic=\(String(format: "%.2f", peakMicLevel)), sceneChanged=\(sceneChanged), maxBaseDiff=\(String(format: "%.3f", maxBaseDiff)), maxStepDiff=\(String(format: "%.3f", maxStepDiff)), heard=\"\(heardReply ?? "")\", rawHeard=\"\(rawHeardSnapshot)\"",
             category: .voice
         )
 
@@ -470,104 +504,6 @@ extension FuguangAgentHardwareBridge {
                 return (inspection.jpegData, heroGraded, heroOriginal)
             }
         }.value
-    }
-
-    /// Selects the sharpest, best open-eye candid frame from a rapid 3-frame HEIF burst entirely off `@MainActor`.
-    private nonisolated static func selectBestCandidFrame(from frames: [CapturedPhoto]) async -> CapturedPhoto? {
-        guard let first = frames.first else { return nil }
-        guard frames.count > 1 else { return first }
-        let scoredPairs: [(index: Int, cgImage: CGImage?, byteCount: Int)] = frames.enumerated().map {
-            ($0.offset, $0.element.previewCGImage, $0.element.imageData.count)
-        }
-
-        let bestIndex: Int = await Task.detached(priority: .userInitiated) {
-            var winningIdx = 0
-            var winningScore = -Double.infinity
-
-            for item in scoredPairs {
-                let score = autoreleasepool { () -> Double in
-                    guard let cgImage = item.cgImage else {
-                        return Double(item.byteCount) * 1e-6
-                    }
-                    let sharpness = estimateSharpnessScore(cgImage: cgImage)
-                    let eyeScore = estimateFaceEyeOpennessBonus(cgImage: cgImage)
-                    return sharpness + eyeScore
-                }
-                if score > winningScore {
-                    winningScore = score
-                    winningIdx = item.index
-                }
-            }
-            return winningIdx
-        }.value
-
-        return frames[bestIndex]
-    }
-
-    /// Lightweight on-device Vision face-landmark eye aspect ratio bonus so blinked candid frames lose automatically.
-    private nonisolated static func estimateFaceEyeOpennessBonus(cgImage: CGImage) -> Double {
-        let request = VNDetectFaceLandmarksRequest()
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-        guard (try? handler.perform([request])) != nil,
-              let face = request.results?.first,
-              let landmarks = face.landmarks else {
-            return 0.0
-        }
-
-        func eyeAspectRatio(_ region: VNFaceLandmarkRegion2D?) -> Double? {
-            guard let pts = region?.normalizedPoints, pts.count >= 4 else { return nil }
-            var minX = Double.greatestFiniteMagnitude
-            var maxX = -Double.greatestFiniteMagnitude
-            var minY = Double.greatestFiniteMagnitude
-            var maxY = -Double.greatestFiniteMagnitude
-            for p in pts {
-                minX = min(minX, Double(p.x))
-                maxX = max(maxX, Double(p.x))
-                minY = min(minY, Double(p.y))
-                maxY = max(maxY, Double(p.y))
-            }
-            let width = max(maxX - minX, 1e-4)
-            return (maxY - minY) / width
-        }
-
-        let ratios = [eyeAspectRatio(landmarks.leftEye), eyeAspectRatio(landmarks.rightEye)].compactMap { $0 }
-        guard !ratios.isEmpty else { return 0.0 }
-        let avgEAR = ratios.reduce(0.0, +) / Double(ratios.count)
-        // Strongly reward open eyes (typical EAR ~0.24–0.38) over closed/blinking eyes (<0.16).
-        return avgEAR * 120.0
-    }
-
-    /// Fast downsampled luminance gradient-energy sharpness metric (zero GPU allocation, <2ms on 96px thumbnail).
-    private nonisolated static func estimateSharpnessScore(cgImage: CGImage) -> Double {
-        let size = 96
-        var pixels = [UInt8](repeating: 0, count: size * size)
-        guard let ctx = CGContext(
-            data: &pixels,
-            width: size,
-            height: size,
-            bitsPerComponent: 8,
-            bytesPerRow: size,
-            space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else {
-            return 0.0
-        }
-        ctx.interpolationQuality = .low
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
-
-        var energy = 0.0
-        for y in 1..<(size - 1) {
-            let row = y * size
-            for x in 1..<(size - 1) {
-                let c = Int(pixels[row + x])
-                let gx = Int(pixels[row + x + 1]) - Int(pixels[row + x - 1])
-                let gy = Int(pixels[row + size + x]) - Int(pixels[row - size + x])
-                let lap = (Int(pixels[row + x + 1]) + Int(pixels[row + x - 1])
-                    + Int(pixels[row + size + x]) + Int(pixels[row - size + x]) - (4 * c))
-                energy += Double(gx * gx + gy * gy + lap * lap)
-            }
-        }
-        return energy / Double((size - 2) * (size - 2) * 1000)
     }
 
     /// Computes normalized `[0, 1]` mean absolute luminance difference between two 16×16 grayscale frames.

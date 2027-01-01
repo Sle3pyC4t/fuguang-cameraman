@@ -33,6 +33,7 @@
 		AA1000150000000000000001 /* VoiceCommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000150000000000000001 /* VoiceCommandBar.swift */; };
 		AA1000160000000000000001 /* SpeechCommandRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000160000000000000001 /* SpeechCommandRecognizer.swift */; };
 		AA1000260000000000000001 /* FuguangVoiceDirector.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000260000000000000001 /* FuguangVoiceDirector.swift */; };
+		AA1000630000000000000001 /* FuguangVoiceDirector+PassiveListen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000630000000000000001 /* FuguangVoiceDirector+PassiveListen.swift */; };
 		AA1000280000000000000001 /* AgentStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000280000000000000001 /* AgentStudioView.swift */; };
 		AA1000290000000000000001 /* AgentShootSummarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000290000000000000001 /* AgentShootSummarySheet.swift */; };
 		AA1000170000000000000001 /* SwiftDataEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1000170000000000000001 /* SwiftDataEntities.swift */; };
@@ -103,6 +104,7 @@
 		BB1000150000000000000001 /* VoiceCommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCommandBar.swift; sourceTree = "<group>"; };
 		BB1000160000000000000001 /* SpeechCommandRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechCommandRecognizer.swift; sourceTree = "<group>"; };
 		BB1000260000000000000001 /* FuguangVoiceDirector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuguangVoiceDirector.swift; sourceTree = "<group>"; };
+		BB1000630000000000000001 /* FuguangVoiceDirector+PassiveListen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuguangVoiceDirector+PassiveListen.swift"; sourceTree = "<group>"; };
 		BB1000280000000000000001 /* AgentStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStudioView.swift; sourceTree = "<group>"; };
 		BB1000290000000000000001 /* AgentShootSummarySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentShootSummarySheet.swift; sourceTree = "<group>"; };
 		BB1000170000000000000001 /* SwiftDataEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataEntities.swift; sourceTree = "<group>"; };
@@ -328,6 +330,7 @@
 			isa = PBXGroup;
 			children = (
 				BB1000260000000000000001 /* FuguangVoiceDirector.swift */,
+				BB1000630000000000000001 /* FuguangVoiceDirector+PassiveListen.swift */,
 				BB1000160000000000000001 /* SpeechCommandRecognizer.swift */,
 				BB1000550000000000000001 /* StreamingPCMPlayer.swift */,
 			);
@@ -463,6 +466,7 @@
 				AA1000150000000000000001 /* VoiceCommandBar.swift in Sources */,
 				AA1000160000000000000001 /* SpeechCommandRecognizer.swift in Sources */,
 				AA1000260000000000000001 /* FuguangVoiceDirector.swift in Sources */,
+				AA1000630000000000000001 /* FuguangVoiceDirector+PassiveListen.swift in Sources */,
 				AA1000280000000000000001 /* AgentStudioView.swift in Sources */,
 				AA1000290000000000000001 /* AgentShootSummarySheet.swift in Sources */,
 				AA1000300000000000000001 /* CameraEngine+Autopilot.swift in Sources */,

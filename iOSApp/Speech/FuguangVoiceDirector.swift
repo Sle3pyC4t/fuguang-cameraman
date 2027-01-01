@@ -25,29 +25,35 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     @Published public private(set) var state: VoiceState = .idle
     @Published public private(set) var isStudioSessionActive: Bool = false
     @Published public private(set) var currentUtterance: String?
-    @Published public private(set) var liveTranscript: String = ""
+    @Published public internal(set) var liveTranscript: String = ""
 
     public let speechRecognizer: SpeechCommandRecognizer
     public var environmentPolicy: EnvironmentPolicy = .privateStudio
     public var onRemoteTogglePause: (() -> Void)?
+    /// Fired whenever the V6.3 always-on passive studio microphone hears a settled user utterance.
+    public var onPassiveUserSpeech: ((String) -> Void)?
     public var speechRate: Float = 0.52
     public var pitchMultiplier: Float = 1.0
 
-    // MARK: - Private
+    // MARK: - Private / Internal State
 
     private static let postTTSAcousticGuardNs: UInt64 = 350_000_000
     private static let shortComfortCues: [String] = ["咔嚓，我看一眼…", "抓到了，我看一眼…"]
 
     private let synthesizer = AVSpeechSynthesizer()
     private let cloudTTSClient = QwenTTSClient()
-    private let pcmPlayer = StreamingPCMPlayer()
+    internal let pcmPlayer = StreamingPCMPlayer()
     private var cloudTTSConfig: QwenRealtimeConfiguration?
     private var cloudTTSAPIKey: String?
     private var activeCloudTTSTask: Task<CloudTTSSpeakResult, Never>?
     private var speakContinuation: CheckedContinuation<Bool, Never>?
     private var activeUtteranceID: ObjectIdentifier?
     private var speakTimeoutTask: Task<Void, Never>?
-    private var backgroundSpeakTask: Task<Void, Never>?
+    internal var backgroundSpeakTask: Task<Void, Never>?
+    internal var isAlwaysOnListeningEnabled: Bool = false
+    internal var isExplicitMicOwnerActive: Bool = false
+    internal var passiveListenTask: Task<Void, Never>?
+    internal var passiveListenGeneration: UInt64 = 0
     private var interruptGeneration: UInt64 = 0
     private var needsSessionReactivation: Bool = false
     private var lastSpokenText: String?
@@ -109,7 +115,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     /// Engages iPhone's full dual-speaker stereo media amplifier (`.playback` + `.spokenAudio`) for loud TTS.
-    private func activatePlaybackAudioSession(logSession: Bool = false) {
+    internal func activatePlaybackAudioSession(logSession: Bool = false) {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
@@ -127,7 +133,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     /// Switches `AVAudioSession` into `.playAndRecord` ONLY while `SpeechCommandRecognizer` is capturing mic input.
-    private func activateRecordingAudioSession() {
+    internal func activateRecordingAudioSession() {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
@@ -141,6 +147,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     public func deactivateStudioAudioSession() {
+        isAlwaysOnListeningEnabled = false
         interrupt()
         pcmPlayer.stop()
         unregisterRemotePauseCommand()
@@ -212,11 +219,10 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
     }
 
     private func performSpeak(_ trimmed: String) async -> Bool {
-        // Advance generation first so any cancelled prior `backgroundSpeakTask` / `activeCloudTTSTask`
-        // can NEVER flush this new utterance's PCM audio or clobber `.speaking` (`P0-ARCH-1`).
         interruptGeneration &+= 1
         let generation = interruptGeneration
 
+        pauseAlwaysOnListening(cancelMic: true)
         if speechRecognizer.isListening { speechRecognizer.cancelListening() }
         activeCloudTTSTask?.cancel()
         activeCloudTTSTask = nil
@@ -224,7 +230,6 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         finishActiveSpeech(completed: false)
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
 
-        // Public-space silent fallback when no earbuds are connected: display subtitle cleanly without blaring.
         guard shouldEmitSpokenAudio else {
             state = .speaking
             currentUtterance = trimmed
@@ -233,6 +238,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             if generation == interruptGeneration {
                 if state == .speaking { state = .idle }
                 if currentUtterance == trimmed { currentUtterance = nil }
+                resumeAlwaysOnListeningIfEligible()
             }
             return generation == interruptGeneration && !Task.isCancelled
         }
@@ -242,7 +248,6 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         state = .speaking
         currentUtterance = trimmed
 
-        // V6.0 Route-A: stream natural human voice via Bailian `qwen3-tts-flash` SSE -> `StreamingPCMPlayer`.
         if let config = cloudTTSConfig, let apiKey = cloudTTSAPIKey, !apiKey.isEmpty {
             let cloudResult = await speakWithCloudTTS(trimmed, configuration: config, apiKey: apiKey, generation: generation)
             switch cloudResult {
@@ -250,6 +255,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
                 if generation == interruptGeneration {
                     if state == .speaking { state = .idle }
                     if currentUtterance == trimmed { currentUtterance = nil }
+                    resumeAlwaysOnListeningIfEligible()
                 }
                 return true
             case .interrupted:
@@ -307,6 +313,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         if generation == interruptGeneration {
             if state == .speaking { state = .idle }
             if currentUtterance == trimmed { currentUtterance = nil }
+            if completed { resumeAlwaysOnListeningIfEligible() }
         }
         return completed && generation == interruptGeneration
     }
@@ -453,7 +460,6 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         if isStudioSessionActive { activateRecordingAudioSession() }
     }
 
-    /// Hands-free reply capture with silence-endpoint VAD, `350ms` post-TTS guard, and tail-echo filtering.
     public func listenForReply(
         maxSeconds: Double = 12.0,
         silenceEndpointSeconds: Double = 1.4,
@@ -461,8 +467,9 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
         noSpeechTimeoutSeconds: Double? = nil
     ) async -> (text: String?, timedOut: Bool, interrupted: Bool) {
         let generation = interruptGeneration
+        setExplicitMicOwnerActive(true)
+        defer { setExplicitMicOwnerActive(false) }
 
-        // Ensure concurrent speech finished and playback AVAudioEngine is paused before touching the mic.
         await prepareForMicrophoneCapture()
         guard generation == interruptGeneration, !Task.isCancelled else {
             return (nil, false, true)
@@ -576,6 +583,7 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
 
     public func interrupt() {
         interruptGeneration &+= 1
+        pauseAlwaysOnListening(cancelMic: true)
         backgroundSpeakTask?.cancel(); backgroundSpeakTask = nil
         activeCloudTTSTask?.cancel(); activeCloudTTSTask = nil
         pcmPlayer.flush()
@@ -651,8 +659,8 @@ public final class FuguangVoiceDirector: NSObject, ObservableObject {
             let type = typeRaw.flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                if type == .began { self.interrupt() }
                 self.needsSessionReactivation = true
+                if type == .began { self.interrupt() } else if type == .ended { self.resumeAlwaysOnListeningIfEligible() }
             }
         })
         tokens.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] _ in

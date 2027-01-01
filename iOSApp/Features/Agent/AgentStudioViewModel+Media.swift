@@ -137,15 +137,22 @@ extension AgentStudioViewModel {
         }
 
         if updated.phase == .finished && oldPhase != .finished && isStudioModeActive {
+            voiceDirector.setAlwaysOnListeningEnabled(false)
             restoreScreenBrightnessIfNeeded()
             isBlindRearDimmed = false
             isSummaryPresented = true
         }
 
         if !updated.isRunning {
+            if oldPhase.isRunning {
+                voiceDirector.setAlwaysOnListeningEnabled(false)
+            }
             blindRearDimTask?.cancel()
             isBlindRearDimmed = false
         } else if !oldPhase.isRunning {
+            if isStudioModeActive && isSceneActive && !isSummaryPresented {
+                voiceDirector.setAlwaysOnListeningEnabled(true)
+            }
             scheduleBlindRearDimTimerIfNeeded()
         }
     }

@@ -11,41 +11,18 @@ private struct MockQwenTTSTransport: QwenTTSTransport {
     let audioDownloads: [String: (Data, Int)]
     let capturedRequests: AILockedBox<[URLRequest]>
 
-    init(
-        chunks: [QwenTTSWireChunk],
-        audioDownloads: [String: (Data, Int)] = [:],
-        capturedRequests: AILockedBox<[URLRequest]> = AILockedBox([])
-    ) {
-        self.responder = { _ in chunks }
-        self.audioDownloads = audioDownloads
-        self.capturedRequests = capturedRequests
+    init(chunks: [QwenTTSWireChunk], audioDownloads: [String: (Data, Int)] = [:], capturedRequests: AILockedBox<[URLRequest]> = AILockedBox([])) {
+        self.responder = { _ in chunks }; self.audioDownloads = audioDownloads; self.capturedRequests = capturedRequests
     }
-
-    init(
-        responder: @escaping @Sendable (URLRequest) -> [QwenTTSWireChunk],
-        audioDownloads: [String: (Data, Int)] = [:],
-        capturedRequests: AILockedBox<[URLRequest]> = AILockedBox([])
-    ) {
-        self.responder = responder
-        self.audioDownloads = audioDownloads
-        self.capturedRequests = capturedRequests
+    init(responder: @escaping @Sendable (URLRequest) -> [QwenTTSWireChunk], audioDownloads: [String: (Data, Int)] = [:], capturedRequests: AILockedBox<[URLRequest]> = AILockedBox([])) {
+        self.responder = responder; self.audioDownloads = audioDownloads; self.capturedRequests = capturedRequests
     }
-
     func openStream(for request: URLRequest) -> AsyncThrowingStream<QwenTTSWireChunk, Error> {
         capturedRequests.set(capturedRequests.get() + [request])
         let fixedChunks = responder(request)
-        return AsyncThrowingStream { continuation in
-            for chunk in fixedChunks {
-                continuation.yield(chunk)
-            }
-            continuation.finish()
-        }
+        return AsyncThrowingStream { c in for chunk in fixedChunks { c.yield(chunk) }; c.finish() }
     }
-
-    func fetchAudio(from url: URL, timeoutSeconds: Double) async throws -> (Data, Int) {
-        if let hit = audioDownloads[url.absoluteString] { return hit }
-        return (Data(), 404)
-    }
+    func fetchAudio(from url: URL, timeoutSeconds: Double) async throws -> (Data, Int) { audioDownloads[url.absoluteString] ?? (Data(), 404) }
 }
 
 private actor RouteAMockBridge: AgentHardwareBridge {
@@ -54,10 +31,11 @@ private actor RouteAMockBridge: AgentHardwareBridge {
     var observeImage: Data
     var captureImage: Data
     var shouldFailCapture = false
+    var expectReplyStub: String?
     private(set) var observeCalls = 0
     private(set) var configureCalls: [(zoom: Double?, ev: Double?, lut: String?)] = []
     private(set) var lightCalls: [StudioLightMode] = []
-    private(set) var speakCalls: [(speech: String, waitForReady: Bool)] = []
+    private(set) var speakCalls: [(speech: String, expectReply: Bool, waitForReady: Bool, maxWait: Double)] = []
     private(set) var captureCalls: [(countdown: Int, style: AgentCaptureStyle, preSpeech: String?)] = []
     private var shotSeq = 0
 
@@ -75,6 +53,7 @@ private actor RouteAMockBridge: AgentHardwareBridge {
 
     func setLens(isRear: Bool, capabilities: CameraCapabilityProfile) { self.isRearCamera = isRear; self.capabilities = capabilities }
     func setFailCapture(_ fail: Bool) { self.shouldFailCapture = fail }
+    func setExpectReplyStub(_ text: String?) { self.expectReplyStub = text }
     func currentShootingContext() async -> (actuator: ActuatorMode, role: ShootingRole, policy: EnvironmentPolicy, isRearCamera: Bool) {
         (.stationaryProp(orientationDegrees: 0), .soloPropped, .privateStudio, isRearCamera)
     }
@@ -102,9 +81,10 @@ private actor RouteAMockBridge: AgentHardwareBridge {
     }
 
     func speakAndDirect(speech: String, expectReply: Bool, waitForReady: Bool, maxWaitSeconds: Double) async throws -> AgentSpeakResult {
-        speakCalls.append((speech, waitForReady))
+        speakCalls.append((speech, expectReply, waitForReady, maxWaitSeconds))
+        let heard: String? = waitForReady ? "好了" : (expectReply ? expectReplyStub : nil)
         return AgentSpeakResult(
-            heardReply: waitForReady ? "好了" : nil,
+            heardReply: heard,
             triggerReason: waitForReady ? "visual_settle" : nil,
             latestFrameJPEG: waitForReady ? observeImage : nil
         )
@@ -349,9 +329,14 @@ public enum BailianAgentRouteATestSuite {
             )
             let bridge = RouteAMockBridge(isRearCamera: false, capabilities: frontOnlyCaps, observeImage: largePNG, captureImage: largePNG)
 
-            let client = RouteAScriptedClient { step, messages, _, _ in
+            let client = RouteAScriptedClient { step, messages, tools, _ in
+                let toolNames = Set(tools.map(\.name))
                 switch step {
                 case 0:
+                    // V6.3: Before capture, `mark_shot_verdict` & stationary-propped `move_camera`/`scan_environment` MUST be excluded!
+                    try assertFalse(toolNames.contains("mark_shot_verdict"))
+                    try assertFalse(toolNames.contains("move_camera"))
+                    try assertFalse(toolNames.contains("scan_environment"))
                     // Turn 1 MUST ALREADY include the pre-seeded compact live frame + front-camera NO-2x hard constraint!
                     let openingText = messages[1].textContent
                     try assertTrue(openingText.contains("首帧实时画面已附在下方"))
@@ -371,17 +356,21 @@ public enum BailianAgentRouteATestSuite {
                         AgentWireToolCall(id: "t2_cap", name: "capture_shot", arguments: ["plan_shot_id": "s1", "countdown_from": 0, "style": "candidMotion"])
                     ])
                 case 2:
-                    // Honest visual critique populating `criticScore` (40) & `criticIssues`
+                    // V6.3: Un-verdicted shot exists -> `mark_shot_verdict` MUST be offered now!
+                    try assertTrue(toolNames.contains("mark_shot_verdict"))
+                    // Honest visual critique populating `criticScore` (40) & `criticIssues` (no trailing speak -> auto-listens 2.2s!)
                     return AgentModelTurn(toolCalls: [
                         AgentWireToolCall(id: "t3_ver", name: "mark_shot_verdict", arguments: [
                             "shot_id": "v60_shot_1", "passed": false, "score": 4,
                             "issues": .array(["头顶白灯刺眼", "没笑略严肃"]),
                             "critique": "头顶白灯入镜且表情偏严肃",
-                            "spoken_feedback": "头顶白灯有点抢镜，轻笑再来一张！"
+                            "spoken_feedback": "关掉顶灯，轻笑再来一张！"
                         ]),
                         AgentWireToolCall(id: "t3_cfg2", name: "configure_camera", arguments: ["film_lut_id": "fuji_classic_chrome"])
                     ])
                 case 3:
+                    // V6.3: All shots verdicted -> `mark_shot_verdict` excluded again!
+                    try assertFalse(toolNames.contains("mark_shot_verdict"))
                     return AgentModelTurn(toolCalls: [
                         AgentWireToolCall(id: "t4_cap2", name: "capture_shot", arguments: ["plan_shot_id": "s1", "countdown_from": 0, "style": "candidMotion"])
                     ])
@@ -413,6 +402,12 @@ public enum BailianAgentRouteATestSuite {
 
             let runtime = FuguangAgentRuntime(client: client, bridge: bridge, config: FuguangAgentConfig(errorRetryDelayNanoseconds: 0))
             await runtime.startSessionAndWait(initialGoal: "自然人像")
+
+            try assertTrue(AgentPromptBuilder.systemPrompt.contains("没有顶灯"))
+            let allSpeakCalls = await bridge.speakCalls
+            let critiqueSpeak = try assertNotNil(allSpeakCalls.first { $0.speech == "关掉顶灯，轻笑再来一张！" })
+            try assertFalse(critiqueSpeak.expectReply)
+            try assertEqual(critiqueSpeak.maxWait, 0)
 
             let snap = await runtime.currentSnapshot
             try assertEqual(snap.phase, .finished)
